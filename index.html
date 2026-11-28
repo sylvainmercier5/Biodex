@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.15";
+const VERSION = "v2.16";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -2244,7 +2244,7 @@ async function engagerCarte(obs, proprietaire) {
   const ligne = {
     proprietaire: (proprietaire || "Anonyme").slice(0, 40),
     carte_id: String(obs.id),
-    nom: obs.nom || "Spécimen",
+    nom: nomObs(obs, "Spécimen"),
     nom_sci: obs.nomSci || "",
     type: combattant.type,
     attaque: combattant.attaque,
@@ -2404,6 +2404,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.16", date: "2026-11", items: [
+    "🏷️ Les espèces sans nom français (comme Phasia aurigera) s'affichent avec leur nom scientifique au lieu de « Spécimen non identifié ».",
+  ] },
   { v: "2.15", date: "2026-11", items: [
     "⚡ Bêta du Duel BioDex, le nouveau jeu de cartes : onglet Jeu › Duel β. Un deck de 20 cartes tiré de ta collection, de l'énergie qui monte à chaque tour, et tu choisis qui attaque et qui bloque.",
     "🪶 Chaque insecte a un pouvoir tiré de sa biologie : Vol, Carapace, Venin, Essaim, Camouflage, Mue, Bond, Plongée. Les chenilles se métamorphosent en pleine partie !",
@@ -2977,7 +2980,7 @@ async function calculerNotifications(prenom) {
     if (!vuMur) { vuMur = new Date().toISOString(); ecrire("biodex_mur_vu", vuMur); }
     const nouveauxPosts = posts.filter((p) => p.created_at && new Date(p.created_at) > new Date(vuMur));
     murNouveaux = nouveauxPosts.length;
-    murDetail = nouveauxPosts.slice(0, 6).map((p) => ({ espece: p.espece || "Spécimen", auteur: p.auteur || "Anonyme" }));
+    murDetail = nouveauxPosts.slice(0, 6).map((p) => ({ espece: nomPost(p, "Spécimen"), auteur: p.auteur || "Anonyme" }));
 
     // 2) Réactions reçues sur MES posts (nouvelles, d'après leur date)
     if (prenom) {
@@ -2987,7 +2990,7 @@ async function calculerNotifications(prenom) {
       // (nombre côté JS) mais post_id peut arriver en texte selon le schéma de la table
       // liée — et Set.has() compare strictement. C'était la cause des notifications de
       // réactions et de commentaires qui restaient muettes.
-      const mapEspece = {}; mesPosts.forEach((p) => { mapEspece[String(p.id)] = p.espece || "ta trouvaille"; });
+      const mapEspece = {}; mesPosts.forEach((p) => { mapEspece[String(p.id)] = nomPost(p, "ta trouvaille"); });
       const idsMoi = new Set(mesPosts.map((p) => String(p.id)));
       if (idsMoi.size > 0) {
         const raw = await chargerReactionsRaw();
@@ -3718,14 +3721,18 @@ function PhotoBlobRecadree({ blob, zone, alt, style }) {
   return <PhotoBlob blob={blob} alt={alt} style={style} />;
 }
 
+// Nom affiché : le nom français, sinon le nom scientifique (beaucoup d'espèces n'ont pas de nom vernaculaire).
+function nomObs(o, defaut) { return ((o && o.nom) || "").trim() || ((o && o.nomSci) || "").trim() || (defaut || ""); }
+function nomPost(p, defaut) { return ((p && p.espece) || "").trim() || ((p && p.espece_sci) || "").trim() || (defaut || ""); }
+
 function Etiquette({ obs }) {
   return (
     <div style={{ padding: "8px 10px 9px", background: "linear-gradient(#EDE6D2, #E2DBC6)", color: C.encre, borderTop: "1px solid rgba(0,0,0,.12)", boxShadow: "0 1px 2px rgba(0,0,0,.25) inset" }}>
       <div style={{ fontFamily: sans, fontSize: 12.5, fontWeight: 700, lineHeight: 1.25, letterSpacing: 0.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {obs.nom || "Spécimen non identifié"}
+        {nomObs(obs, "Spécimen non identifié")}
       </div>
-      <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 12.5, color: "#6B6350", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {obs.nomSci || "—"}
+      <div style={{ fontFamily: serif, fontStyle: (obs.nom || "").trim() ? "italic" : "normal", fontSize: 12.5, color: "#6B6350", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {(obs.nom || "").trim() ? (obs.nomSci || "—") : (obs.nomSci || "").trim() ? "sans nom français" : "—"}
       </div>
       <div style={{ fontFamily: sans, fontSize: 11, letterSpacing: 0.4, textTransform: "uppercase", color: "#8A8065", marginTop: 4, paddingTop: 4, borderTop: "1px solid rgba(0,0,0,.08)", display: "flex", justifyContent: "space-between" }}>
         <span>{biotopeOf(obs.biotope).emoji} {biotopeOf(obs.biotope).label}</span>
@@ -6151,7 +6158,7 @@ function Administration({ onFermer }) {
   useEffect(() => { recharger(); }, []);
 
   const supprimerPost = async (p) => {
-    if (!window.confirm(`Supprimer définitivement la trouvaille « ${p.espece || "?"} » de ${p.auteur || "?"} ?\n\nCette action est irréversible.`)) return;
+    if (!window.confirm(`Supprimer définitivement la trouvaille « ${nomPost(p, "?")} » de ${p.auteur || "?"} ?\n\nCette action est irréversible.`)) return;
     setOccupe(p.id);
     try {
       // v1.80 — supprimerPost efface aussi la photo du stockage (avant, la
@@ -6287,7 +6294,7 @@ function Administration({ onFermer }) {
                 ? <img src={p.photo_url} alt="" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 10, border: `1px solid ${C.bordure}`, flexShrink: 0 }} />
                 : <div style={{ width: 48, height: 48, borderRadius: 10, background: C.fond, border: `1px solid ${C.bordure}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🐛</div>}
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 600, color: C.papier, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.espece || "Non identifié"}</div>
+                <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 600, color: C.papier, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nomPost(p, "Non identifié")}</div>
                 <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2 }}>{p.auteur || "?"} · {new Date(p.created_at).toLocaleDateString("fr-FR")}</div>
               </div>
               <button onClick={() => supprimerPost(p)} disabled={occupe === p.id}
@@ -6386,7 +6393,7 @@ function Administration({ onFermer }) {
                 <div style={{ fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.5, marginBottom: 7, whiteSpace: "pre-wrap" }}>{c.texte}</div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <span style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre }}>
-                    💬 {c.auteur || "?"} · {c.created_at ? new Date(c.created_at).toLocaleDateString("fr-FR") : ""}{post ? ` · sur « ${post.espece || "À identifier"} »` : ""}
+                    💬 {c.auteur || "?"} · {c.created_at ? new Date(c.created_at).toLocaleDateString("fr-FR") : ""}{post ? ` · sur « ${nomPost(post, "À identifier")} »` : ""}
                   </span>
                   <button onClick={() => supprimerUnCommentaire(c)} disabled={occupe === c.id}
                     style={{ flexShrink: 0, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "5px 10px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.rouge}`, background: "transparent", color: C.rouge, opacity: occupe === c.id ? 0.5 : 1 }}>
@@ -6694,7 +6701,7 @@ function ProfilPublic({ auteur, onFermer }) {
                       <span style={{ position: "absolute", top: 5, right: 5, fontSize: 14, filter: "drop-shadow(0 1px 2px rgba(0,0,0,.7))" }}>{niv.emoji}</span>
                     )}
                     <div style={{ fontFamily: sans, fontSize: 11, color: C.papier, marginTop: 4, textAlign: "center", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {p.espece || "Spécimen"}
+                      {nomPost(p, "Spécimen")}
                     </div>
                   </div>
                 );
@@ -7085,7 +7092,7 @@ function EncartBande({ post, onOuvrir, onMasquer }) {
     <EncartBase cle="bande" emoji="🌐" etiquette="Dernière trouvaille de la bande" couleurEtiquette="#A6CC82"
       fond="linear-gradient(135deg, #1E2A18, #1C2318)" bordure="#3E5A2E" onMasquer={onMasquer} onClick={onOuvrir}>
       <div style={{ fontFamily: serif, fontSize: 16, fontWeight: 600, color: C.papier, lineHeight: 1.35, marginBottom: 5, paddingRight: 14 }}>
-        {(post.espece || "Un spécimen").trim()}
+        {nomPost(post, "Un spécimen")}
       </div>
       <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierClair, lineHeight: 1.55 }}>
         Partagé par {post.auteur || "quelqu'un de la bande"} {texteAnciennete(post.created_at)}. Va voir sur le mur !
@@ -7245,7 +7252,7 @@ function anecdotesPersonnelles(observations, profils, posts) {
   const out = [];
   if (obs.length === 0) return out;
   const cle = (o) => ((o.nomSci || "").trim().toLowerCase() || (o.nom || "").trim().toLowerCase());
-  const nommees = obs.filter((o) => (o.nom || "").trim());
+  const nommees = obs.filter((o) => nomObs(o));
   const especes = new Set(obs.map(cle).filter(Boolean));
   const biotopes = new Set(obs.map((o) => o.biotope).filter(Boolean));
 
@@ -9713,7 +9720,7 @@ function CarteInsecte({ obs, taille = "normal", onClick }) {
           <span style={compact
             ? { flex: 1, minWidth: 0, fontFamily: serif, fontSize: 12.5, lineHeight: 1.15, height: "2.3em", fontWeight: 700, color: "#2A2417", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", textShadow: "0 1px 0 rgba(255,255,255,.25)", alignSelf: "flex-start" }
             : { flex: 1, minWidth: 0, fontFamily: serif, fontSize: 16, fontWeight: 700, color: "#2A2417", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textShadow: "0 1px 0 rgba(255,255,255,.25)" }}
-            title={obs.nom || "Spécimen"}>{obs.nom || "Spécimen"}</span>
+            title={nomObs(obs, "Spécimen")}>{nomObs(obs, "Spécimen")}</span>
           <span title={c.element} style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", background: "rgba(42,36,22,.85)", border: `1px solid ${el.c}`, color: el.c, fontFamily: sans, fontSize: compact ? 9 : 11, fontWeight: 800, padding: compact ? "1px 4px" : "2px 5px", borderRadius: 10 }}>
             {el.emoji}
           </span>
@@ -9934,12 +9941,16 @@ function Detail({ obs, observations, onFermer, onSupprimer, onModifier, onMajFic
         </div>
       )}
       <h2 style={{ fontFamily: serif, color: C.papier, fontSize: 24, fontWeight: 600, margin: "18px 0 2px", letterSpacing: 0.2 }}>
-        {obs.nom || "Spécimen non identifié"}
+        {(obs.nom || "").trim() ? obs.nom : (obs.nomSci || "").trim() ? <i>{obs.nomSci}</i> : "Spécimen non identifié"}
       </h2>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-        <span style={{ fontFamily: serif, fontStyle: "italic", fontSize: 18, color: C.ambre }}>
-          {obs.nomSci || "Identification à préciser"}
-        </span>
+        {(obs.nom || "").trim() || !(obs.nomSci || "").trim() ? (
+          <span style={{ fontFamily: serif, fontStyle: "italic", fontSize: 18, color: C.ambre }}>
+            {obs.nomSci || "Identification à préciser"}
+          </span>
+        ) : (
+          <span style={{ fontFamily: sans, fontSize: 14, color: C.papierSombre }}>Pas de nom français</span>
+        )}
         {(() => { const c = litCacheRarete(cleEspeceMur(obs)); return c && typeof c.count === "number" ? <BadgeRarete count={c.count} /> : null; })()}
       </div>
 
@@ -10976,7 +10987,7 @@ function Ligue({ observations, prenom, onDefinirPrenom, onDefier, onFermer, emba
     try {
       await engagerCarte(obs, p);
       await rafraichir();
-      setMessage("✓ " + (obs.nom || "Carte") + " engagée dans la ligue !");
+      setMessage("✓ " + nomObs(obs, "Carte") + " engagée dans la ligue !");
     } catch (e) { setMessage(String(e.message || "Échec")); }
     setEnCours(null);
   }
@@ -11726,7 +11737,7 @@ function Carte({ observations, onOuvrirFiche }) {
         <React.Fragment>
         <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
           {(() => {
-            const especes = new Set(avecGps.map((o) => (o.nom || "").trim().toLowerCase()).filter(Boolean)).size;
+            const especes = new Set(avecGps.map((o) => nomObs(o).toLowerCase()).filter(Boolean)).size;
             const milieux = new Set(avecGps.map((o) => o.biotope).filter(Boolean)).size;
             const tuiles = [
               { v: avecGps.length, l: avecGps.length > 1 ? "points" : "point", c: C.ambre },
@@ -11804,9 +11815,9 @@ function Carte({ observations, onOuvrirFiche }) {
             </div>
             <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", fontFamily: sans }}>
               <div style={{ fontFamily: serif, fontSize: 16, fontWeight: 700, color: C.papier, lineHeight: 1.2, paddingRight: 26 }}>
-                {(sel.obs ? sel.obs.nom : sel.post.espece) || "Spécimen non identifié"}
+                {sel.obs ? nomObs(sel.obs, "Spécimen non identifié") : nomPost(sel.post, "Spécimen non identifié")}
               </div>
-              {(sel.obs ? sel.obs.nomSci : sel.post.espece_sci) && (
+              {(sel.obs ? (sel.obs.nom || "").trim() && sel.obs.nomSci : (sel.post.espece || "").trim() && sel.post.espece_sci) && (
                 <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 12.5, color: C.papierSombre }}>{sel.obs ? sel.obs.nomSci : sel.post.espece_sci}</div>
               )}
               <div style={{ fontSize: 12.5, color: C.papierSombre, marginTop: 4, lineHeight: 1.4 }}>
@@ -12369,7 +12380,7 @@ function RecuperationCompte({ utilisateur, prenom, observations, onAllerConnexio
     <button key={p.id} className="bd-recup-vig" onClick={() => setChoisis((c) => ({ ...c, [p.id]: !c[p.id] }))} aria-pressed={!!choisis[p.id]} title={p.espece || ""}>
       {p.photo_url ? <img src={p.photo_url} alt={p.espece || ""} loading="lazy" /> : <span>🐞</span>}
       <i className={choisis[p.id] ? "on" : ""}>{choisis[p.id] && <Icone nom="valider" taille={14} />}</i>
-      <b>{p.espece || "À identifier"}</b>
+      <b>{nomPost(p, "À identifier")}</b>
     </button>
   );
   const nbChoisis = Object.values(choisis).filter(Boolean).length;
@@ -12836,7 +12847,7 @@ function DetailPost({ post, reactions, onReagir, onFermer, monPrenom, onOuvrirPr
         {p.photo_url && <img src={p.photo_url} alt={p.espece} style={{ width: "100%", maxHeight: 380, objectFit: "cover", display: "block", borderRadius: "16px 16px 0 0" }} />}
         <div style={{ padding: 18 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <span style={{ fontFamily: serif, fontSize: 22, fontWeight: 600, color: C.papier, lineHeight: 1.2 }}>{p.espece || "❓ À identifier"}</span>
+            <span style={{ fontFamily: serif, fontSize: 22, fontWeight: 600, color: C.papier, lineHeight: 1.2 }}>{nomPost(p, "❓ À identifier")}</span>
             <BadgePourcent confiance={p.confiance} style={{ fontSize: 12.5, padding: "2px 9px" }} />
             <BadgeContact compact nom={p.espece} nomSci={p.espece_sci} confiance={p.confiance} />
             {(() => { const c = litCacheRarete(cleEspeceMur(p)); return c && typeof c.count === "number" ? <BadgeRarete count={c.count} style={{ fontSize: 12.5, padding: "2px 8px" }} /> : null; })()}
@@ -13208,7 +13219,7 @@ function MurCommun({ prenom, onDefinirPrenom, onMarquerReactionsVues, onOuvrirPr
                 <img src={semaine.p.photo_url} alt={semaine.p.espece || ""} loading="lazy" />
                 <span className="bd-semaine-bas">
                   <span>🏆 Trouvaille {semaine.periode} · {semaine.n} réaction{semaine.n > 1 ? "s" : ""}</span>
-                  <b>{semaine.p.espece || "À identifier"} · par {semaine.p.auteur || "?"}</b>
+                  <b>{nomPost(semaine.p, "À identifier")} · par {semaine.p.auteur || "?"}</b>
                 </span>
               </button>
             )}
@@ -13577,7 +13588,7 @@ function CarteCollection({ obs, grand = false, suivreDoigt = false, vivante = fa
       style={{ fontSize: grand ? 19 : 12, fontFamily: sans, touchAction: suivreDoigt ? "none" : undefined, transition: suivreDoigt ? "transform .12s ease-out" : undefined }}>
       <div className="bd-cc-in">
         <div className="bd-cc-titre">
-          <span className="bd-cc-nom" style={{ fontFamily: serif }} title={obs.nom || "Spécimen"}>{obs.nom || "Spécimen"}</span>
+          <span className="bd-cc-nom" style={{ fontFamily: serif }} title={nomObs(obs, "Spécimen")}>{nomObs(obs, "Spécimen")}</span>
           <span title={c.element} style={{ flexShrink: 0, background: "rgba(30,26,14,.85)", border: `1px solid ${el.c}`, color: el.c, fontSize: ".85em", fontWeight: 800, padding: ".1em .35em", borderRadius: "1em", lineHeight: 1.3 }}>{el.emoji}</span>
         </div>
         <div className="bd-cc-photo">
@@ -13650,7 +13661,7 @@ function VersoCarte({ obs, vues }) {
     <div className={`bd-cc bd-cc-${r}`} style={{ fontSize: 16, fontFamily: sans, cursor: "pointer" }}>
       <div className="bd-cc-in" style={{ padding: "10px 12px", color: "#221C0C", overflowY: "auto", gap: 6 }}>
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontFamily: serif, fontSize: 18, fontWeight: 700, lineHeight: 1.2 }}>{obs.nom || "Spécimen"}</div>
+          <div style={{ fontFamily: serif, fontSize: 18, fontWeight: 700, lineHeight: 1.2 }}>{nomObs(obs, "Spécimen")}</div>
           <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 12.5 }}>{obs.nomSci || "—"}</div>
         </div>
         <div style={{ display: "flex", justifyContent: "center", gap: 6, flexWrap: "wrap" }}>
@@ -13850,7 +13861,7 @@ function CarteZoom({ obs: obsDepart, vues: vuesDepart, liste, vuesDe, revelation
     minuteurs.current.push(setTimeout(() => {
       setEtape("eclair");
       sonCelebration(fx.son);
-      if (r === "leg") celebrer({ emoji: "🌟", titre: "Carte légendaire !", texte: (obs.nom || "Ce spécimen") + " rejoint ton album.", ton: "legendaire" });
+      if (r === "leg") celebrer({ emoji: "🌟", titre: "Carte légendaire !", texte: nomObs(obs, "Ce spécimen") + " rejoint ton album.", ton: "legendaire" });
       onRevelee && onRevelee(obs.id);
     }, r === "leg" ? 1100 : r === "rare" ? 800 : 450));
   };
@@ -14316,7 +14327,7 @@ function Accueil({ prenom, observations, aTrier, notifs, carrousel, onNouvelle, 
             {posts.map((p) => (
               <button key={p.id} className="bd-bande-p" onClick={() => onAller("mur")}>
                 <img src={p.photo_url} alt={p.espece || ""} loading="lazy" />
-                <span><b>{p.espece || "À identifier"}</b>{p.auteur || "?"}</span>
+                <span><b>{nomPost(p, "À identifier")}</b>{p.auteur || "?"}</span>
               </button>
             ))}
           </div>
@@ -14371,7 +14382,7 @@ function carteDuel(o, renfort) {
   const type = deduireType(o);
   const emoji = o.emoji || ordreInfo(deduireOrdre(o)).emoji || typeInfo(type).emoji;
   const stade = renfort ? "" : stadeDe(o);
-  const base = { espece: cleEspeceMur(o) || o.nom || "?", nom: o.nom || "Spécimen", emoji, obsId: renfort ? null : (o.id || null), type, palier, renfort: !!renfort, biotope: o.biotope || "", stade };
+  const base = { espece: cleEspeceMur(o) || o.nom || "?", nom: nomObs(o, "Spécimen"), emoji, obsId: renfort ? null : (o.id || null), type, palier, renfort: !!renfort, biotope: o.biotope || "", stade };
   if (stade === "trace") return { ...base, kind: "pheno", phenoId: "indice", cout: 1, mots: [] };
   if (stade === "oeuf") return { ...base, kind: "pheno", phenoId: "ponte", cout: 2, mots: [], motLarve: MOT_PAR_TYPE[type] || "mue" };
   const cout = [1, 2, 3, 5][palier] + (att + def + vit >= 150 ? 1 : 0);
@@ -16754,7 +16765,7 @@ function BioDex() {
         setTimeout(() => celebrer({
           emoji: legendaire ? (niv.emoji || "🌟") : "🌟",
           titre: legendaire ? "Espèce rare capturée !" : "Nouvelle espèce !",
-          texte: (obs.nom || "Un nouveau spécimen") + (legendaire && niv ? " · " + niv.label : "") + " rejoint ta collection.",
+          texte: nomObs(obs, "Un nouveau spécimen") + (legendaire && niv ? " · " + niv.label : "") + " rejoint ta collection.",
           ton: legendaire ? "legendaire" : "espece",
         }), 350);
       }
@@ -16853,7 +16864,7 @@ function BioDex() {
     majXpLigue(prenom, idCarte, nouvelXp); // v1.76 — la copie ligue suit
     const apres = niveauDeXp(nouvelXp);
     if (apres > avant) {
-      celebrer({ emoji: "⭐", titre: "Niveau " + apres + " !", texte: (obs.nom || "Ta carte") + " gagne en puissance.", ton: "espece" });
+      celebrer({ emoji: "⭐", titre: "Niveau " + apres + " !", texte: nomObs(obs, "Ta carte") + " gagne en puissance.", ton: "espece" });
       return true;
     }
     return false;
@@ -17000,8 +17011,8 @@ function BioDex() {
         if (recent(doublon)) {
           const apres = niveauDeXp(nouvelXp);
           celebrer(apres > avant
-            ? { emoji: "⭐", titre: "Niveau " + apres + " !", texte: (ref.nom || "Ta carte") + " gagne en puissance (+" + XP_REVOIR + " XP).", ton: "espece" }
-            : { emoji: "📈", titre: "+" + XP_REVOIR + " XP", texte: (ref.nom || "Ta carte") + " déjà dans ton album : sa carte progresse.", ton: "espece" });
+            ? { emoji: "⭐", titre: "Niveau " + apres + " !", texte: nomObs(ref, "Ta carte") + " gagne en puissance (+" + XP_REVOIR + " XP).", ton: "espece" }
+            : { emoji: "📈", titre: "+" + XP_REVOIR + " XP", texte: nomObs(ref, "Ta carte") + " déjà dans ton album : sa carte progresse.", ton: "espece" });
         }
         forgeAutoEnCours.current = false;
       })();
@@ -17676,7 +17687,7 @@ function BioDex() {
               <div key={o.id} className="bd-tuile bd-fade" onClick={() => { setSelectionId(o.id); setVue("detail"); }} style={{ animationDelay: `${Math.min(i * 25, 300)}ms` }}>
                 <PhotoBlobRecadree blob={o.photo} zone={o.cadrePhoto} alt={o.nom} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                 {niv && niv.bonus > 0 && <span className="bd-tuile-rare" title={niv.label}>{niv.emoji}</span>}
-                <span className="bd-tuile-nom">{o.nom || "Non identifié"}</span>
+                <span className="bd-tuile-nom">{nomObs(o, "Non identifié")}</span>
               </div>
             ); })}
           </div>
