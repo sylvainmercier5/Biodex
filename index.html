@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.16";
+const VERSION = "v2.17";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -2404,6 +2404,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.17", date: "2026-11", items: [
+    "🏷️ Sur le mur aussi, une espèce sans nom français s'affiche avec son nom scientifique au lieu du badge « À identifier ».",
+  ] },
   { v: "2.16", date: "2026-11", items: [
     "🏷️ Les espèces sans nom français (comme Phasia aurigera) s'affichent avec leur nom scientifique au lieu de « Spécimen non identifié ».",
   ] },
@@ -13300,7 +13303,7 @@ function MurCommun({ prenom, onDefinirPrenom, onMarquerReactionsVues, onOuvrirPr
             {/* v2.12 — Photo au format 4:3 (avant : jusqu'à 360 px de haut), nom et badges en surimpression */}
             {p.photo_url && (
               <div className="bd-post-photo" style={{ position: "relative", overflow: "hidden" }} onClick={(e) => toucherPhoto(e, p)}>
-                <img src={p.photo_url} alt={p.espece} loading="lazy" style={{ width: "100%", aspectRatio: "4 / 3", objectFit: "cover", display: "block", background: "#0F130C" }} />
+                <img src={p.photo_url} alt={nomPost(p)} loading="lazy" style={{ width: "100%", aspectRatio: "4 / 3", objectFit: "cover", display: "block", background: "#0F130C" }} />
                 {eclat === p.id && <span className="bd-eclat-feu" aria-hidden="true">🔥</span>}
                 <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "30px 14px 10px", background: "linear-gradient(transparent, rgba(10,13,8,.9))" }}>
                   {(BadgeRarete({ count: raretes[cleEspeceMur(p)] }) || BadgeHesitation({ confiance: p.confiance })) && (
@@ -13309,18 +13312,18 @@ function MurCommun({ prenom, onDefinirPrenom, onMarquerReactionsVues, onOuvrirPr
                       <BadgeHesitation confiance={p.confiance} />
                     </span>
                   )}
-                  {p.espece
-                    ? <span style={{ display: "block", fontFamily: serif, fontSize: 19, fontWeight: 700, color: "#F5EFE0", textShadow: "0 1px 4px rgba(0,0,0,.7)", lineHeight: 1.2 }}>{p.espece}</span>
+                  {nomPost(p)
+                    ? <span style={{ display: "block", fontFamily: serif, fontSize: 19, fontWeight: 700, fontStyle: (p.espece || "").trim() ? "normal" : "italic", color: "#F5EFE0", textShadow: "0 1px 4px rgba(0,0,0,.7)", lineHeight: 1.2 }}>{nomPost(p)}</span>
                     : <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "3px 10px", borderRadius: 18, background: "rgba(42,36,16,.9)", border: "1px solid #B8862E", color: "#E4C878" }}>❓ À identifier</span>}
-                  {p.espece_sci && <span style={{ display: "block", fontFamily: serif, fontStyle: "italic", fontSize: 12.5, color: "#D8C89A", textShadow: "0 1px 3px rgba(0,0,0,.7)" }}>{p.espece_sci}</span>}
+                  {(p.espece || "").trim() && p.espece_sci && <span style={{ display: "block", fontFamily: serif, fontStyle: "italic", fontSize: 12.5, color: "#D8C89A", textShadow: "0 1px 3px rgba(0,0,0,.7)" }}>{p.espece_sci}</span>}
                 </div>
               </div>
             )}
             {/* Sans photo, le nom reprend sa place normale */}
             {!p.photo_url && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "4px 14px 0" }}>
-                {p.espece
-                  ? <span style={{ fontFamily: serif, fontSize: 18, fontWeight: 600, color: C.papier }}>{p.espece}</span>
+                {nomPost(p)
+                  ? <span style={{ fontFamily: serif, fontSize: 18, fontWeight: 600, fontStyle: (p.espece || "").trim() ? "normal" : "italic", color: C.papier }}>{nomPost(p)}</span>
                   : <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "3px 10px", borderRadius: 18, background: "linear-gradient(#2A2410, #221C0C)", border: "1px solid #B8862E", color: "#E4C878" }}>❓ À identifier</span>}
                 <BadgeRarete count={raretes[cleEspeceMur(p)]} />
                 <BadgeHesitation confiance={p.confiance} />
@@ -17413,7 +17416,7 @@ function BioDex() {
               <div>
                 <div style={{ fontFamily: serif, fontSize: 18, fontWeight: 600, color: C.papier }}>📌 Épinglée dans ta boîte !</div>
                 <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 3 }}>
-                  {partagePropose.nom ? <span>Montrer ta <b style={{ color: C.ambreClair }}>{partagePropose.nom}</b> à la bande ?</span> : "Demander à la bande de t'aider à l'identifier ?"}
+                  {nomObs(partagePropose) ? <span>Montrer ta <b style={{ color: C.ambreClair }}>{nomObs(partagePropose)}</b> à la bande ?</span> : "Demander à la bande de t'aider à l'identifier ?"}
                 </div>
               </div>
             </div>
