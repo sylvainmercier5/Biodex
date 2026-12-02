@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.17";
+const VERSION = "v2.18";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -2404,6 +2404,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.18", date: "2026-12", items: [
+    "🔒 BioDex demande au téléphone de protéger ta collection : sans cela, il peut l'effacer quand il manque de place.",
+  ] },
   { v: "2.17", date: "2026-11", items: [
     "🏷️ Sur le mur aussi, une espèce sans nom français s'affiche avec son nom scientifique au lieu du badge « À identifier ».",
   ] },
@@ -16728,6 +16731,21 @@ function BioDex() {
       toutes.sort((a, b) => (a.date < b.date ? 1 : -1));
       setObservations(toutes);
       verifierStockage();
+      // v2.18 — Sans stockage « persistant », le navigateur peut effacer la collection
+      // quand le téléphone manque de place. On le demande à chaque ouverture (sans effet si déjà accordé).
+      try {
+        if (navigator.storage && navigator.storage.persist) {
+          const deja = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+          const ok = deja || await navigator.storage.persist();
+          try { localStorage.setItem("biodex_stockage_persistant", ok ? "1" : "0"); } catch {}
+        }
+      } catch {}
+      // Trace pour comprendre une disparition : la collection était pleine, elle est vide.
+      try {
+        const avant = parseInt(localStorage.getItem("biodex_nb_obs") || "0", 10) || 0;
+        if (avant > 0 && toutes.length === 0) noterErreur("collection-vide", "Collection vide au démarrage (" + avant + " observations la fois précédente)", localStorage.getItem("biodex_stockage_persistant") || "");
+        localStorage.setItem("biodex_nb_obs", String(toutes.length));
+      } catch {}
     } catch {
       setErreurGlobale("Impossible d'ouvrir la base de données locale. Vérifie que tu n'es pas en navigation privée.");
     }
