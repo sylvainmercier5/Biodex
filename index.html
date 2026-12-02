@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.19";
+const VERSION = "v2.20";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -1037,24 +1037,250 @@ async function dbToutes() {
   });
 }
 
-async function dbAjouter(obs) {
+// v2.20 — Chaque écriture locale est notée pour la sauvegarde en ligne (sauf quand
+// elle vient justement de la sauvegarde : option { sansSync: true }).
+async function dbAjouter(obs, options) {
   const db = await ouvrirDB();
-  return new Promise((resolve, reject) => {
+  await new Promise((resolve, reject) => {
     const tx = db.transaction(DB_STORE, "readwrite");
     tx.objectStore(DB_STORE).put(obs);
     tx.oncomplete = () => resolve(true);
     tx.onerror = () => reject(tx.error);
   });
+  if (!(options && options.sansSync) && obs && obs.id != null) syncMarquer(obs.id, "maj");
+  return true;
 }
 
-async function dbSupprimer(id) {
+async function dbSupprimer(id, options) {
   const db = await ouvrirDB();
-  return new Promise((resolve, reject) => {
+  await new Promise((resolve, reject) => {
     const tx = db.transaction(DB_STORE, "readwrite");
     tx.objectStore(DB_STORE).delete(id);
     tx.oncomplete = () => resolve(true);
     tx.onerror = () => reject(tx.error);
   });
+  if (!(options && options.sansSync) && id != null) syncMarquer(id, "suppr");
+  return true;
+}
+
+async function dbLire(id) {
+  const db = await ouvrirDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readonly");
+    const req = tx.objectStore(DB_STORE).get(id);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// ═══════ v2.20 — SAUVEGARDE AUTOMATIQUE DE LA COLLECTION ═══════
+// Chaque observation part dans le compte de la personne (table « observations », photos dans
+// le coffre privé « collections », lisibles par elle seule). Hors ligne, elle attend dans une
+// file (localStorage) et part au retour du réseau. Sur un nouveau téléphone, une fois reconnecté
+// avec son e-mail, tout ce qui est en ligne et absent d'ici revient tout seul.
+const SYNC_FILE = "biodex_sync_file";   // { [cle]: { a: "maj" | "suppr", id, n } }
+const SYNC_SIG = "biodex_sync_sig";     // { [cle]: signature des photos déjà envoyées }
+const SYNC_UID = "biodex_sync_uid";     // identité pour laquelle toute la collection est partie une fois
+const SYNC_DERNIERE = "biodex_sync_derniere";
+const SYNC_BUCKET = "collections";
+let _syncEtat = { etat: "inconnu", attente: 0, erreur: "" };
+let _syncCompteur = 0;
+let _syncMinuteur = null;
+let _syncEnCours = null;
+let _syncRestaureePour = null;          // une vérification « qu'est-ce qui manque ici ? » par session et par identité
+
+function lireJsonLocal(cle, defaut) {
+  try { const v = JSON.parse(localStorage.getItem(cle) || "null"); return v && typeof v === "object" ? v : defaut; } catch { return defaut; }
+}
+function ecrireJsonLocal(cle, v) { try { localStorage.setItem(cle, JSON.stringify(v)); } catch {} }
+function cleSync(id) { return String(id); }
+function etatSync() { return _syncEtat; }
+function syncPublier(maj) {
+  _syncEtat = { ..._syncEtat, ...(maj || {}), attente: Object.keys(lireJsonLocal(SYNC_FILE, {})).length };
+  try { window.dispatchEvent(new CustomEvent("biodex-sync", { detail: _syncEtat })); } catch {}
+}
+function syncMarquer(id, action) {
+  const f = lireJsonLocal(SYNC_FILE, {});
+  f[cleSync(id)] = { a: action, id, n: ++_syncCompteur + Date.now() };
+  ecrireJsonLocal(SYNC_FILE, f);
+  syncPublier();
+  planifierSync(4000);
+}
+function planifierSync(delai) {
+  if (!MUR_ACTIF) return;
+  clearTimeout(_syncMinuteur);
+  _syncMinuteur = setTimeout(() => { synchroniser(); }, delai || 0);
+}
+
+// Remplace chaque Blob (photo, vues complémentaires…) par { __photo: chemin } et les range dans « liste ».
+function extrairePhotos(valeur, chemin, base, liste) {
+  if (valeur instanceof Blob) {
+    const cle = chemin.replace(/[^A-Za-z0-9_-]/g, "_") || "photo";
+    const fichier = base + cle;
+    liste.push({ cle, fichier, blob: valeur });
+    return { __photo: fichier };
+  }
+  if (Array.isArray(valeur)) return valeur.map((v, i) => extrairePhotos(v, chemin + "-" + i, base, liste));
+  if (valeur && typeof valeur === "object" && Object.getPrototypeOf(valeur) === Object.prototype) {
+    const o = {};
+    for (const [k, v] of Object.entries(valeur)) o[k] = extrairePhotos(v, chemin ? chemin + "-" + k : k, base, liste);
+    return o;
+  }
+  return valeur;
+}
+async function remettrePhotos(valeur, telecharger) {
+  if (valeur && typeof valeur === "object" && !Array.isArray(valeur) && typeof valeur.__photo === "string") return telecharger(valeur.__photo);
+  if (Array.isArray(valeur)) { const r = []; for (const v of valeur) r.push(await remettrePhotos(v, telecharger)); return r; }
+  if (valeur && typeof valeur === "object") { const o = {}; for (const [k, v] of Object.entries(valeur)) o[k] = await remettrePhotos(v, telecharger); return o; }
+  return valeur;
+}
+function signaturePhotos(liste) { return liste.map((p) => p.cle + ":" + p.blob.size + ":" + (p.blob.type || "")).join("|"); }
+
+// Copie en ligne un peu plus légère que la photo du téléphone (1600 px max, JPEG 82 %) :
+// largement assez pour les cartes et la fiche, et ça tient dans l'offre gratuite.
+async function photoPourSauvegarde(blob) {
+  try {
+    if (!blob || !/^image\//.test(blob.type || "image/jpeg") || blob.size <= 350000) return blob;
+    const img = await createImageBitmap(blob);
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    try { img.close && img.close(); } catch {}
+    const r = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
+    return r && r.size < blob.size ? r : blob;
+  } catch { return blob; }
+}
+
+async function syncEnvoyer(sb, uid, obs) {
+  const cle = cleSync(obs.id);
+  const base = uid + "/" + cle.replace(/[^A-Za-z0-9_-]/g, "_") + "/";
+  const photos = [];
+  const donnees = extrairePhotos(obs, "", base, photos);
+  const sig = signaturePhotos(photos);
+  const sigs = lireJsonLocal(SYNC_SIG, {});
+  if (sigs[cle] !== sig) {
+    for (const p of photos) {
+      const fichier = await photoPourSauvegarde(p.blob);
+      const type = /^image\/(jpeg|png|webp)$/.test(fichier.type) ? fichier.type : "image/jpeg";
+      const { error } = await sb.storage.from(SYNC_BUCKET).upload(p.fichier, fichier, { upsert: true, contentType: type });
+      if (error) throw erreurSupabase("syncPhoto", error, "Envoi de photo impossible");
+    }
+  }
+  const { error } = await sb.from("observations").upsert(
+    { owner_id: uid, id: cle, donnees, photos: photos.map((p) => p.fichier), supprime: false, maj: new Date().toISOString() },
+    { onConflict: "owner_id,id" });
+  if (error) throw erreurSupabase("syncObservation", error, "Sauvegarde impossible");
+  const s2 = lireJsonLocal(SYNC_SIG, {}); s2[cle] = sig; ecrireJsonLocal(SYNC_SIG, s2);
+}
+
+async function syncSupprimer(sb, uid, cle) {
+  const { data } = await sb.from("observations").select("photos").eq("owner_id", uid).eq("id", cle).maybeSingle();
+  const fichiers = data && Array.isArray(data.photos) ? data.photos.filter(Boolean) : [];
+  if (fichiers.length) await sb.storage.from(SYNC_BUCKET).remove(fichiers);
+  // Une « pierre tombale » : l'observation ne reviendra pas sur un autre téléphone.
+  const { error } = await sb.from("observations").upsert(
+    { owner_id: uid, id: cle, donnees: {}, photos: [], supprime: true, maj: new Date().toISOString() },
+    { onConflict: "owner_id,id" });
+  if (error) throw erreurSupabase("syncSuppression", error, "Suppression en ligne impossible");
+  const s2 = lireJsonLocal(SYNC_SIG, {}); delete s2[cle]; ecrireJsonLocal(SYNC_SIG, s2);
+}
+
+// Ramène ici ce qui est sauvegardé en ligne mais absent du téléphone (nouveau téléphone,
+// collection effacée par le navigateur…). Renvoie le nombre d'observations revenues.
+async function syncRestaurer(sb, uid) {
+  const locales = new Set((await dbToutes()).map((o) => cleSync(o.id)));
+  const file = lireJsonLocal(SYNC_FILE, {});
+  const { data, error } = await sb.from("observations").select("id, donnees").eq("owner_id", uid).eq("supprime", false).limit(5000);
+  if (error) throw erreurSupabase("syncRestaurer", error, "Lecture de la sauvegarde impossible");
+  let n = 0;
+  for (const ligne of data || []) {
+    if (locales.has(ligne.id) || (file[ligne.id] && file[ligne.id].a === "suppr")) continue;
+    if (!ligne.donnees || ligne.donnees.id == null) continue;
+    const photos = [];
+    const obs = await remettrePhotos(ligne.donnees, async (chemin) => {
+      const r = await sb.storage.from(SYNC_BUCKET).download(chemin);
+      if (r.error || !r.data) return null;
+      photos.push({ cle: chemin.split("/").pop(), blob: r.data });
+      return r.data;
+    });
+    await dbAjouter(obs, { sansSync: true });
+    // Rien à renvoyer : ce qui vient d'arriver est déjà en ligne.
+    const sigs = lireJsonLocal(SYNC_SIG, {});
+    const recalcul = []; extrairePhotos(obs, "", "", recalcul);
+    sigs[ligne.id] = signaturePhotos(recalcul); ecrireJsonLocal(SYNC_SIG, sigs);
+    n++;
+  }
+  if (n > 0) { try { window.dispatchEvent(new CustomEvent("biodex-collection-restauree", { detail: { n } })); } catch {} }
+  return n;
+}
+
+async function synchroniser(options) {
+  if (_syncEnCours) return _syncEnCours;
+  _syncEnCours = (async () => {
+    try {
+      if (!MUR_ACTIF) return;
+      if (navigator.onLine === false) { syncPublier({ etat: "hors-ligne" }); return; }
+      const sb = clientSupabase();
+      if (!sb) return;
+      const uid = await identitePrete();
+      if (!uid) { syncPublier({ etat: "erreur", erreur: "identité indisponible" }); return; }
+      // Première fois pour cette identité : toute la collection du téléphone part.
+      let premiere = false;
+      try { premiere = localStorage.getItem(SYNC_UID) !== uid; } catch {}
+      if (premiere) {
+        const f = lireJsonLocal(SYNC_FILE, {});
+        for (const o of await dbToutes()) if (!f[cleSync(o.id)]) f[cleSync(o.id)] = { a: "maj", id: o.id, n: ++_syncCompteur };
+        ecrireJsonLocal(SYNC_FILE, f);
+        ecrireJsonLocal(SYNC_SIG, {});
+        try { localStorage.setItem(SYNC_UID, uid); } catch {}
+      }
+      if (_syncRestaureePour !== uid || (options && options.restaurer)) {
+        syncPublier({ etat: "lecture" });
+        await syncRestaurer(sb, uid);
+        _syncRestaureePour = uid;
+      }
+      syncPublier({ etat: "envoi" });
+      for (const [cle, e] of Object.entries(lireJsonLocal(SYNC_FILE, {}))) {
+        if (navigator.onLine === false) { syncPublier({ etat: "hors-ligne" }); return; }
+        if (e.a === "suppr") await syncSupprimer(sb, uid, cle);
+        else {
+          const obs = await dbLire(e.id);
+          if (obs) await syncEnvoyer(sb, uid, obs); else await syncSupprimer(sb, uid, cle);
+        }
+        // Retirée de la file seulement si personne ne l'a modifiée pendant l'envoi.
+        const g = lireJsonLocal(SYNC_FILE, {});
+        if (g[cle] && g[cle].n === e.n) { delete g[cle]; ecrireJsonLocal(SYNC_FILE, g); }
+        syncPublier();
+      }
+      try { localStorage.setItem(SYNC_DERNIERE, new Date().toISOString()); } catch {}
+      syncPublier({ etat: Object.keys(lireJsonLocal(SYNC_FILE, {})).length ? "envoi" : "a-jour", erreur: "" });
+    } catch (e) {
+      noterErreur("synchro", e);
+      syncPublier({ etat: "erreur", erreur: String((e && e.message) || e).slice(0, 80) });
+    } finally {
+      _syncEnCours = null;
+    }
+  })();
+  return _syncEnCours;
+}
+
+function useEtatSync() {
+  const [e, setE] = useState(() => etatSync());
+  useEffect(() => {
+    const h = (ev) => setE({ ...(ev.detail || etatSync()) });
+    window.addEventListener("biodex-sync", h);
+    return () => window.removeEventListener("biodex-sync", h);
+  }, []);
+  return e;
+}
+function texteEtatSync(e) {
+  if (!e || e.etat === "inconnu") return "";
+  if (e.etat === "hors-ligne") return e.attente ? "Hors ligne · " + e.attente + " en attente d'envoi" : "Hors ligne";
+  if (e.etat === "erreur") return "Sauvegarde en pause, nouvel essai bientôt";
+  if (e.etat === "lecture") return "Vérification de ta sauvegarde…";
+  if (e.attente > 0) return "Sauvegarde en cours… (" + e.attente + " restante" + (e.attente > 1 ? "s" : "") + ")";
+  return "À jour · sauvegardée automatiquement";
 }
 
 // ---------- Compression photo (qualité conservée : 1600px max) ----------
@@ -2454,6 +2680,11 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.20", date: "2026-12", items: [
+    "☁️ Ta collection se sauvegarde toute seule dans ton compte, photos comprises. Sans réseau, elle attend et part au retour.",
+    "📲 Nouveau téléphone ? Reconnecte-toi avec ton e-mail (menu › Protéger mon compte) : toute ta collection revient.",
+    "💾 L'état de la sauvegarde s'affiche dans le menu (« À jour »), avec un bouton pour la relancer.",
+  ] },
   { v: "2.19", date: "2026-12", items: [
     "🔐 Protège ton compte (menu › Mon compte) : ajoute ton e-mail et tape le code à 6 chiffres reçu. Pas de mot de passe, et tu gardes ton prénom et tes publications.",
   ] },
@@ -10886,6 +11117,7 @@ function CentreNotifs({ notifs, onFermer, onAllerMur, onAllerIdees, onAllerLigue
 
 // ---------- Menu principal (regroupe missions, idées, profil) ----------
 function MenuPrincipal({ utilisateur, missionsNouv, ideesNouv, onFermer, onAller, onRevoirPresentation, estAdmin }) {
+  const etatSyncMenu = useEtatSync();
   const partagerAppli = async () => {
     const url = "https://lucanus.netlify.app";
     const data = { title: "BioDex", text: "🔍 BioDex : photographie les insectes que tu croises, monte ta collection, défie la bande et participe au recensement de la biodiversité !", url };
@@ -10945,7 +11177,7 @@ function MenuPrincipal({ utilisateur, missionsNouv, ideesNouv, onFermer, onAller
 
         {/* Compte — v1.94 : la sauvegarde y a sa place (avant, rangée au fond de l'Aide). */}
         {titreSection("Mon compte")}
-        {item("sauvegarde", "Sauvegarde de ma boîte", "Exporter ou restaurer ta collection", () => onAller("sauvegarde"), 0)}
+        {item("sauvegarde", "Sauvegarde de ma boîte", texteEtatSync(etatSyncMenu) || "Exporter ou restaurer ta collection", () => onAller("sauvegarde"), 0)}
         {MUR_ACTIF && item("importer", "Récupération de compte", "Nouveau téléphone ? Récupère tes trouvailles", () => onAller("recuperation"), 0)}
         {MUR_ACTIF && item("cloche", "Notifications du téléphone", "Être prévenu même appli fermée", () => onAller("notifs"), 0)}
         {MUR_ACTIF && item("personne", "Mon profil", "Emblème, titre, couleur, insecte fétiche", () => onAller("monprofil"), 0)}
@@ -12031,7 +12263,13 @@ async function exporterCollection() {
         r.readAsDataURL(o.photo);
       });
     }
-    morceaux.push(JSON.stringify({ ...o, photo: photo64 }));
+    // v2.20 — Les vues complémentaires partent aussi (avant, elles devenaient « {} »).
+    const supp64 = [];
+    for (const b of Array.isArray(o.photosSupp) ? o.photosSupp : []) {
+      if (!(b instanceof Blob)) continue;
+      supp64.push(await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); }));
+    }
+    morceaux.push(JSON.stringify({ ...o, photo: photo64, photosSupp: supp64 }));
   }
   const entete = JSON.stringify({ app: "biodex", version: VERSION, exporteLe: new Date().toISOString() }).slice(0, -1);
   const blob = new Blob([entete, ',"observations":[', morceaux.join(","), "]}"], { type: "application/json" });
@@ -12086,6 +12324,39 @@ function QR({ q, children }) {
     </div>
   );
 }
+// v2.20 — État de la sauvegarde automatique, et de quoi la relancer à la main.
+function BlocSauvegardeAuto() {
+  const e = useEtatSync();
+  const [compteEmail, setCompteEmail] = useState(null);
+  const [force, setForce] = useState(false);
+  useEffect(() => { utilisateurActuel().then((u) => setCompteEmail(!!u)).catch(() => setCompteEmail(false)); }, []);
+  const ok = e.etat === "a-jour";
+  const derniere = (() => { try { const d = new Date(localStorage.getItem(SYNC_DERNIERE) || ""); return isNaN(d) ? "" : d.toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } })();
+  return (
+    <div style={{ padding: "12px 14px", borderRadius: 10, background: ok ? "linear-gradient(#1C2318, #1C2318)" : C.panneau, border: `1px solid ${ok ? "#3E5A2E" : C.bordure}`, marginBottom: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ fontSize: 20 }}>☁️</span>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 700, color: ok ? "#A6CC82" : C.papier }}>{texteEtatSync(e) || "Sauvegarde automatique"}</div>
+          {derniere && <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2 }}>Dernière vérification : {derniere}</div>}
+        </div>
+      </div>
+      <p style={{ fontFamily: sans, fontSize: 13, color: C.papier, lineHeight: 1.5, margin: "10px 0 0" }}>
+        Chaque observation part toute seule dans ton compte, photos comprises. Sans réseau, elle attend et part au retour. Personne d'autre ne peut la voir.
+      </p>
+      {compteEmail === false && (
+        <p style={{ fontFamily: sans, fontSize: 13, color: C.ambreClair, lineHeight: 1.5, margin: "8px 0 0" }}>
+          Pour la retrouver sur un nouveau téléphone, protège ton compte avec ton e-mail : menu › Protéger mon compte.
+        </p>
+      )}
+      <Bouton onClick={async () => { setForce(true); try { await synchroniser({ restaurer: true }); } finally { setForce(false); } }} disabled={force} style={{ width: "100%", marginTop: 10 }}>
+        <Icone nom="rafraichir" taille={18} />{force ? "Synchronisation…" : "Synchroniser maintenant"}
+      </Bouton>
+      {e.etat === "erreur" && e.erreur && <div style={{ fontFamily: sans, fontSize: 12, color: "#E8A88F", marginTop: 8 }}>Détail : {e.erreur}</div>}
+    </div>
+  );
+}
+
 function Aide({ onFermer, onImportTermine, ouvrirSauvegarde }) {
   const p = { fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.6, marginBottom: 12 };
   // v1.94 — Le menu « Sauvegarde de ma boîte » ouvre directement cette section.
@@ -12130,7 +12401,11 @@ function Aide({ onFermer, onImportTermine, ouvrirSauvegarde }) {
           const r = await fetch(o.photo);
           blob = await r.blob();
         }
-        await dbAjouter({ ...o, photo: blob });
+        const supp = [];
+        for (const x of Array.isArray(o.photosSupp) ? o.photosSupp : []) {
+          if (typeof x === "string" && x.indexOf("data:") === 0) supp.push(await (await fetch(x)).blob());
+        }
+        await dbAjouter({ ...o, photo: blob, photosSupp: supp });
         n++;
       }
       setImportEtat("✓ " + n + " observation(s) importée(s)");
@@ -12142,11 +12417,20 @@ function Aide({ onFermer, onImportTermine, ouvrirSauvegarde }) {
   // v1.94 — Le bloc de sauvegarde sert à deux endroits : l'Aide et la page « Sauvegarde de ma boîte » du menu.
   const blocSauvegarde = (<React.Fragment>
         {!ouvrirSauvegarde && <div style={t}>Stockage et sauvegarde</div>}
+        {MUR_ACTIF && <BlocSauvegardeAuto />}
         <p style={p}>
-          Tes observations sont sauvegardées sur ton téléphone (photos jusqu'à 2560 px). Elles ne sont PAS synchronisées entre appareils, et vider les données du navigateur les efface : sauvegarde régulièrement ! L'appli te le rappelle avec une bannière 💾 quand ça fait un moment ou que tu as ajouté beaucoup d'observations. L'export crée un fichier .json à ranger à l'abri (Drive, PC…). L'import restaure une sauvegarde — les observations déjà présentes sont conservées, les doublons écrasés proprement.
+          {MUR_ACTIF ? "En plus, tu peux toujours exporter ta collection dans un fichier, à ranger à l'abri (Drive, PC…). " : "Tes observations sont sur ton téléphone : vider les données du navigateur les efface, exporte-les régulièrement ! "}L'export crée un fichier .json. L'import restaure une sauvegarde : les observations déjà présentes sont conservées, les doublons écrasés proprement.
         </p>
         {/* État de la dernière sauvegarde */}
         {(() => {
+          if (MUR_ACTIF) return (
+            <div style={{ display: "flex", alignItems: "center", gap: 11, padding: "10px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}`, marginTop: 4 }}>
+              <span style={{ fontSize: 18 }}>📄</span>
+              <div style={{ flex: 1, fontFamily: sans, fontSize: 13, color: C.papierSombre, lineHeight: 1.45 }}>
+                {sauve.jamais ? "Aucun export en fichier pour l'instant (facultatif)." : `Dernier export en fichier : ${sauve.quand}${sauve.count ? ` (${sauve.count} observation${sauve.count > 1 ? "s" : ""})` : ""}.`}
+              </div>
+            </div>
+          );
           const coul = sauve.niveau === "alerte" ? { bord: "#8A4A2E", fond: "linear-gradient(#2E1F16, #241812)", txt: "#E8A07E", ico: "⚠️" }
                      : sauve.niveau === "attention" ? { bord: "#8A7A2E", fond: "linear-gradient(#2A2417, #201B12)", txt: "#E4C878", ico: "💾" }
                      : { bord: "#3E5A2E", fond: "linear-gradient(#1C2318, #1C2318)", txt: "#A6CC82", ico: "✅" };
@@ -16469,6 +16753,9 @@ function BioDex() {
     try {
       const n = observations.length;
       if (n === 0) { setRappelSauvegarde(false); return; }
+      // v2.20 — La collection part toute seule en ligne : inutile de réclamer un export.
+      const enLigne = localStorage.getItem(SYNC_DERNIERE);
+      if (MUR_ACTIF && enLigne && (Date.now() - new Date(enLigne).getTime()) < 7 * 864e5) { setRappelSauvegarde(false); return; }
       const derniere = localStorage.getItem("biodex_derniere_sauvegarde");
       const countSauve = parseInt(localStorage.getItem("biodex_sauvegarde_count") || "0", 10);
       const refuseLe = localStorage.getItem("biodex_rappel_reporte");
@@ -16543,7 +16830,9 @@ function BioDex() {
     if (sb && sb.auth && sb.auth.onAuthStateChange) {
       const { data } = sb.auth.onAuthStateChange((_evt, session) => {
         const user = session ? session.user : null;
+        const avant = monId();
         majMonId(user);
+        if (user && user.id !== avant) planifierSync(1500);
         // L'identité anonyme est invisible : pour l'interface, on n'est « connecté »
         // qu'avec un compte e-mail.
         setUtilisateur(user && !estAnonyme(user) ? user : null);
@@ -16849,6 +17138,31 @@ function BioDex() {
   }
 
   useEffect(() => { chargerObservations(); }, []);
+
+  // v2.20 — Sauvegarde automatique : au démarrage, au retour du réseau, au retour dans
+  // l'appli, et toutes les 5 minutes tant qu'elle est ouverte. Si des observations reviennent
+  // de la sauvegarde (nouveau téléphone…), on recharge la collection.
+  useEffect(() => {
+    if (!MUR_ACTIF) return;
+    planifierSync(3000);
+    const enLigne = () => planifierSync(1500);
+    const visible = () => { if (document.visibilityState === "visible") planifierSync(2000); };
+    const revenues = (ev) => {
+      chargerObservations();
+      const n = ev && ev.detail ? ev.detail.n : 0;
+      if (n) montrerToast("☁️ " + n + " observation" + (n > 1 ? "s" : "") + " récupérée" + (n > 1 ? "s" : "") + " depuis ta sauvegarde");
+    };
+    window.addEventListener("online", enLigne);
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("biodex-collection-restauree", revenues);
+    const minuteur = setInterval(() => planifierSync(0), 5 * 60 * 1000);
+    return () => {
+      window.removeEventListener("online", enLigne);
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("biodex-collection-restauree", revenues);
+      clearInterval(minuteur);
+    };
+  }, []);
 
   async function sauverObservation(obs) {
     try {

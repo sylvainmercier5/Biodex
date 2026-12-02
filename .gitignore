@@ -1,3 +1,5 @@
 outils/resultats/
 node_modules/
 dist/
+
+__pycache__/
