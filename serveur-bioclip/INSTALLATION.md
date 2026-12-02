@@ -80,3 +80,12 @@ cloudflared tunnel delete biodex-bioclip
 rm -rf ~/biodex-bioclip
 ```
 Et supprimer `BIOCLIP_URL` et `BIOCLIP_CLE` dans Netlify.
+
+## Choix du modèle (depuis le 2 décembre 2026)
+
+Le fichier `~/biodex-bioclip/modele` choisit le modèle : `2.5` (BioCLIP 2.5 Huge, listes dans `listes25/`, seuil « sûr » 0,95) ou `2` (BioCLIP 2, listes dans `listes/`, seuil 0,8). Sans ce fichier, c'est `2`.
+
+- Essai du 2/12/2026 (300 photos iNaturalist postérieures à avril 2026) : 93,3 % d'espèces justes pour 2.5 contre 89,7 % pour 2 ; au seuil 0,95, 90 % des photos sont réglées sans Claude, avec 98,5 % de réponses justes. Scripts : `C:\Goupil\naturaliste\scripts\essai25`.
+- Le service renvoie son seuil (`"seuil"`) et la fonction Netlify l'utilise : rien à changer côté Netlify en cas de retour en arrière.
+- Revenir à BioCLIP 2 : `echo 2 > ~/biodex-bioclip/modele`, puis `pkill -f biodex-bioclip.py` (la crontab relance dans les 5 minutes).
+- Sur le ProDesk : environ 1,8 s par photo et 2,5 Go de mémoire (la partie texte du modèle est libérée au chargement).

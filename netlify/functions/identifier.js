@@ -43,6 +43,7 @@ const TARIFS = {
 //   - BioCLIP injoignable, hors de France, ou non configuré : Claude vision seul, comme avant.
 const BIOCLIP_URL = (process.env.BIOCLIP_URL || "").replace(/\/$/, "");
 const BIOCLIP_CLE = process.env.BIOCLIP_CLE || "";
+// Seuil de repli : le serveur BioCLIP annonce le sien (champ « seuil »), qui a la priorité.
 const BIOCLIP_SEUIL = Number(process.env.BIOCLIP_SEUIL || 0.8);
 // Court : si spotyserbe traîne, mieux vaut passer tout de suite à Claude seul.
 const BIOCLIP_DELAI_MS = 6000;
@@ -340,7 +341,9 @@ exports.handler = async (event) => {
     // BioCLIP d'abord (gratuit, ~1 à 3 s) sur la photo principale.
     const zone = corps.contexte && typeof corps.contexte.zone === "string" ? corps.contexte.zone : "france";
     bio = await demanderBioclip(photos[0].data, zone);
-    if (bio && bio.top[0].p >= BIOCLIP_SEUIL) {
+    // Depuis le 02/12/2026 le serveur annonce son seuil (0,95 pour BioCLIP 2.5, trop sûr de lui à 0,8).
+    const seuilBio = bio && Number(bio.seuil) > 0 && Number(bio.seuil) <= 1 ? Number(bio.seuil) : BIOCLIP_SEUIL;
+    if (bio && bio.top[0].p >= seuilBio) {
       // Chemin rapide : BioCLIP est sûr. Haiku, sans photo, complète ce que BioDex affiche.
       cheminRapide = true;
       const t = bio.top[0];

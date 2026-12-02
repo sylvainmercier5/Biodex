@@ -33,7 +33,27 @@ DOSSIER = os.path.expanduser("~/biodex-bioclip")
 os.environ.setdefault("HF_HOME", os.path.join(DOSSIER, "hf"))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+# Modèle choisi par le fichier ~/biodex-bioclip/modele (« 2 » ou « 2.5 »). Revenir en arrière :
+# écrire « 2 » dans ce fichier puis arrêter le service (la crontab le relance en moins de 5 min).
+# BioCLIP 2.5 Huge (essai du 2 déc. 2026, 300 photos récentes) : 93 % d'espèces justes contre 90 %,
+# mais trop sûr de lui à 80 % : son seuil « sûr » est 95 %.
+MODELES = {
+    "2": {"hub": "hf-hub:imageomics/bioclip-2", "listes": "listes", "seuil": 0.8},
+    "2.5": {"hub": "hf-hub:imageomics/bioclip-2.5-vith14", "listes": "listes25", "seuil": 0.95},
+}
+
+
+def modele_choisi(dossier=DOSSIER):
+    try:
+        with open(os.path.join(dossier, "modele"), encoding="utf-8") as f:
+            cle = f.read().strip()
+        return cle if cle in MODELES else "2"
+    except OSError:
+        return "2"
+
+
+MODELE = modele_choisi()
 HOTE = "127.0.0.1"
 PORT = 8192
 JOURNAL = os.path.join(DOSSIER, "journal.log")
@@ -42,7 +62,7 @@ FICHIER_SECRET = os.path.join(DOSSIER, "secret")
 IMAGE_MAX = 12 * 1024 * 1024
 CORPS_MAX = 17_000_000
 DRAIN_MAX = 64 * 1024 * 1024
-SEUIL_VERDICT = 0.8
+SEUIL_VERDICT = MODELES[MODELE]["seuil"]
 SEUIL_REPLI = 0.3                     # liste Limousin : si la meilleure espèce a moins de 30 %, on réessaie avec la France
 EPSILON = 1e-9
 ATTENTE_VERROU_S = 20                 # BioDex attend au plus ~25 s : inutile de faire patienter plus
@@ -125,10 +145,12 @@ def analyser(liste, probas):
 
 
 class ModeleBioclip:
-    def __init__(self):
+    def __init__(self, hub=None):
+        self.hub = hub or MODELES[MODELE]["hub"]
         self.model = None
         self.preprocess = None
         self._torch = None
+        self.echelle = 100.0
 
     def charger(self):
         import torch
@@ -136,8 +158,15 @@ class ModeleBioclip:
 
         self._torch = torch
         torch.set_num_threads(FILS)
-        model, _, preprocess = open_clip.create_model_and_transforms("hf-hub:imageomics/bioclip-2")
+        model, _, preprocess = open_clip.create_model_and_transforms(self.hub)
         model.eval()
+        self.echelle = float(model.logit_scale.detach().exp())
+        # Les textes des espèces sont précalculés (listes/*.npy) : la partie texte du modèle ne sert
+        # jamais ici. On la libère (≈ 1,4 Go pour BioCLIP 2.5 Huge sur les 8 Go du ProDesk).
+        for nom in ("transformer", "token_embedding", "ln_final"):
+            if hasattr(model, nom):
+                setattr(model, nom, None)
+        gc.collect()
         self.model, self.preprocess = model.float(), preprocess
 
     def decharger(self):
@@ -165,7 +194,7 @@ class ModeleBioclip:
     def probabilites(self, features, liste):
         import numpy as np
 
-        logits = (liste.matrice @ features) * 100.0  # logit_scale de BioCLIP 2
+        logits = (liste.matrice @ features) * self.echelle  # logit_scale du modèle (100 pour BioCLIP 2)
         logits -= logits.max()
         e = np.exp(logits)
         return (e / e.sum()).tolist()
@@ -188,7 +217,7 @@ class ChargeurListes:
     def obtenir(self, nom):
         import numpy as np
 
-        base = os.path.join(self.dossier, "listes", nom)
+        base = os.path.join(self.dossier, MODELES[MODELE]["listes"], nom)
         try:
             with open(base + ".json", encoding="utf-8") as f:
                 taxons = [tuple(t) for t in json.load(f)["taxons"]]
@@ -214,7 +243,8 @@ class Identificateur:
         self.compteur = 0
 
     def etat(self):
-        return {"ok": True, "charge": bool(self.charge), "version": VERSION, "identifications": self.compteur}
+        return {"ok": True, "charge": bool(self.charge), "version": VERSION, "modele": MODELE, "seuil": SEUIL_VERDICT,
+                "identifications": self.compteur}
 
     def _charger(self):
         if self.charge:
@@ -223,10 +253,10 @@ class Identificateur:
         try:
             self.modele.charger()
         except Exception as e:
-            self.journal.ecrire("ÉCHEC du chargement de BioCLIP 2 : %s: %s" % (type(e).__name__, str(e)[:300]))
-            raise ErreurService("BioCLIP 2 n'a pas pu être chargé (%s)" % type(e).__name__, 503)
+            self.journal.ecrire("ÉCHEC du chargement de BioCLIP %s : %s: %s" % (MODELE, type(e).__name__, str(e)[:300]))
+            raise ErreurService("BioCLIP %s n'a pas pu être chargé (%s)" % (MODELE, type(e).__name__), 503)
         self.charge = True
-        self.journal.ecrire("BioCLIP 2 chargé en %.1f s" % (time.time() - t))
+        self.journal.ecrire("BioCLIP %s chargé en %.1f s (seuil %.2f)" % (MODELE, time.time() - t, SEUIL_VERDICT))
 
     def _liste(self, nom):
         if nom not in self._listes:
@@ -242,6 +272,15 @@ class Identificateur:
             self._charger()
             for nom in LISTES:
                 self._liste(nom)
+            # Première image toujours lente (~5 s sur le ProDesk avec BioCLIP 2.5, contre 1,8 s ensuite) :
+            # on la fait ici, pour que la première vraie photo ne frôle pas la limite de 6 s de BioDex.
+            try:
+                from PIL import Image
+                tampon = io.BytesIO()
+                Image.new("RGB", (64, 64), (90, 120, 60)).save(tampon, "JPEG")
+                self.modele.encoder(tampon.getvalue())
+            except Exception as e:
+                self.journal.ecrire("échauffement raté : %s" % type(e).__name__)
 
     def identifier(self, octets, nom_liste="france"):
         if nom_liste not in LISTES:
@@ -262,7 +301,7 @@ class Identificateur:
             self.compteur += 1
             self.journal.ecrire("identifié : %s%s, %s p=%.2f, verdict %s, %d ms, image %d Ko" % (
                 utilisee, " (repli)" if repli else "", res["top"][0]["nom"], res["top"][0]["p"], res["verdict"], ms, len(octets) // 1024))
-            return {"ok": True, "liste": utilisee, "ms": ms, "top": res["top"], "rangs": res["rangs"], "verdict": res["verdict"], "repli": repli}
+            return {"ok": True, "modele": MODELE, "seuil": SEUIL_VERDICT, "liste": utilisee, "ms": ms, "top": res["top"], "rangs": res["rangs"], "verdict": res["verdict"], "repli": repli}
         finally:
             self._verrou.release()
 
