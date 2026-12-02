@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.18";
+const VERSION = "v2.19";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -1610,6 +1610,56 @@ async function envoyerLienMagique(email) {
   return true;
 }
 
+// v2.19 — Connexion par code à 6 chiffres (le lien de l'e-mail marche toujours).
+// Cas normal : le téléphone a une identité invisible (anonyme). On lui ATTACHE
+// l'e-mail : même compte, mêmes publications, rien ne change pour la bande.
+// Si l'adresse a déjà un compte BioDex, on se connecte à ce compte-là.
+function messageAuth(error) {
+  const code = (error && error.code) || "";
+  const msg = (error && error.message) || "";
+  if (code === "over_email_send_rate_limit" || /email rate limit/i.test(msg)) return "Trop d'e-mails envoyés pour le moment. Réessaie dans une heure.";
+  if (code === "over_request_rate_limit" || /only request this after|security purposes/i.test(msg)) return "Attends une minute avant de redemander un code.";
+  if (code === "otp_expired" || /expired|invalid/i.test(msg)) return "Code incorrect ou expiré. Vérifie le dernier e-mail reçu, ou demande un nouveau code.";
+  if (code === "email_address_invalid" || /invalid.*email|email.*invalid/i.test(msg)) return "Cette adresse e-mail n'est pas acceptée.";
+  if (/fetch|network/i.test(msg)) return "Pas de réseau. Réessaie quand tu es connecté·e.";
+  return msg || "Opération impossible";
+}
+function emailDejaPris(error) {
+  return !!error && (error.code === "email_exists" || /already.*(registered|exists)/i.test(error.message || ""));
+}
+async function demanderCodeConnexion(email) {
+  const sb = clientSupabase();
+  if (!sb) throw new Error("Service non configuré");
+  const adresse = email.trim().toLowerCase();
+  await identitePrete();
+  const { data } = await sb.auth.getSession();
+  const user = data && data.session ? data.session.user : null;
+  if (user && estAnonyme(user)) {
+    const r = await sb.auth.updateUser({ email: adresse }, { emailRedirectTo: window.location.origin });
+    if (!r.error) return "rattachement";
+    if (!emailDejaPris(r.error)) throw erreurSupabase("demanderCode", r.error, messageAuth(r.error));
+  }
+  const { error } = await sb.auth.signInWithOtp({ email: adresse, options: { emailRedirectTo: window.location.origin } });
+  if (error) throw erreurSupabase("demanderCode", error, messageAuth(error));
+  return user && estAnonyme(user) ? "compteExistant" : "connexion";
+}
+async function verifierCodeConnexion(email, code, mode) {
+  const sb = clientSupabase();
+  if (!sb) throw new Error("Service non configuré");
+  const { data, error } = await sb.auth.verifyOtp({
+    email: email.trim().toLowerCase(),
+    token: String(code).replace(/\D/g, ""),
+    type: mode === "rattachement" ? "email_change" : "email",
+  });
+  if (error) throw erreurSupabase("verifierCode", error, messageAuth(error));
+  let user = data ? data.user : null;
+  if (!user || estAnonyme(user)) {
+    try { const r = await sb.auth.getUser(); user = r && r.data ? r.data.user : user; } catch {}
+  }
+  if (user) majMonId(user);
+  return user && !estAnonyme(user) ? user : null;
+}
+
 // ---------- Identité invisible (connexion anonyme) ----------
 // Chaque téléphone reçoit automatiquement une identité Supabase anonyme : aucun
 // e-mail, rien à saisir. Elle sert à une seule chose : savoir à qui appartient
@@ -2404,6 +2454,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.19", date: "2026-12", items: [
+    "🔐 Protège ton compte (menu › Mon compte) : ajoute ton e-mail et tape le code à 6 chiffres reçu. Pas de mot de passe, et tu gardes ton prénom et tes publications.",
+  ] },
   { v: "2.18", date: "2026-12", items: [
     "🔒 BioDex demande au téléphone de protéger ta collection : sans cela, il peut l'effacer quand il manque de place.",
   ] },
@@ -5129,7 +5182,7 @@ function Confidentialite({ onFermer }) {
         <div style={p}>Rien n'est partagé sans une action explicite de ta part.</div>
         <div style={p}><b style={{ color: C.papier }}>Sur le mur commun</b>, quand tu appuies sur « Partager au mur » : la photo, ton prénom, l'espèce et le niveau de confiance, le biotope, la date, et la position selon le niveau que <b style={{ color: C.papier }}>tu</b> choisis (approximative ~1 km par défaut, exacte, ou masquée).</div>
         <div style={p}><b style={{ color: C.papier }}>Autres fonctions sociales</b> : réactions (ton prénom), boîte à idées (prénom + texte), Ligue et classement (prénom, cartes, scores), missions validées.</div>
-        <div style={p}><b style={{ color: C.papier }}>Connexion par email (facultative)</b> : l'appli marche sans compte. Si tu te connectes, ton email sert uniquement au lien de connexion et à rattacher ton profil. Il n'est jamais affiché aux autres.</div>
+        <div style={p}><b style={{ color: C.papier }}>Connexion par email (facultative)</b> : l'appli marche sans compte. Si tu te connectes, ton e-mail sert uniquement à t'envoyer ton code de connexion et à retrouver ton compte. Il n'est jamais affiché aux autres.</div>
       </SectionPliable>
 
       <SectionPliable icone="eclair" titre="L'identification par IA">
@@ -10896,7 +10949,7 @@ function MenuPrincipal({ utilisateur, missionsNouv, ideesNouv, onFermer, onAller
         {MUR_ACTIF && item("importer", "Récupération de compte", "Nouveau téléphone ? Récupère tes trouvailles", () => onAller("recuperation"), 0)}
         {MUR_ACTIF && item("cloche", "Notifications du téléphone", "Être prévenu même appli fermée", () => onAller("notifs"), 0)}
         {MUR_ACTIF && item("personne", "Mon profil", "Emblème, titre, couleur, insecte fétiche", () => onAller("monprofil"), 0)}
-        {MUR_ACTIF && item(utilisateur ? "globe" : "personne", utilisateur ? "Ma collection publique" : "Se connecter", utilisateur ? "Tes espèces sur ton profil" : "Connexion facultative par email", () => onAller("connexion"), 0)}
+        {MUR_ACTIF && item(utilisateur ? "globe" : "personne", utilisateur ? "Ma collection publique" : "Protéger mon compte", utilisateur ? "Tes espèces sur ton profil" : "Un code par e-mail, sans mot de passe", () => onAller("connexion"), 0)}
 
         {/* Faire vivre BioDex */}
         {titreSection("Faire vivre BioDex")}
@@ -12216,7 +12269,7 @@ function Aide({ onFermer, onImportTermine, ouvrirSauvegarde }) {
         </p></QR>
         <QR q="Faut-il créer un compte ?">
         <p style={{ ...p, marginBottom: 0 }}>
-          Le bouton 👤 en haut permet de te connecter avec ton email : tu reçois un lien magique à cliquer, sans mot de passe. La connexion est facultative aujourd'hui ; elle prépare les fonctions sociales à venir (profil, collections des autres, classement). Sans compte, l'appli fonctionne normalement.
+          Non, l'appli marche sans compte. Mais c'est conseillé : dans le menu › Mon compte, ajoute ton e-mail et tape le code à 6 chiffres reçu, sans mot de passe. Tu gardes le même prénom et les mêmes publications, et si tu changes de téléphone tu retrouves tes trouvailles partagées.
         </p></QR>
         <QR q="C'est quoi le Mur ?">
         <p style={{ ...p, marginBottom: 0 }}>
@@ -12472,10 +12525,18 @@ function RecuperationCompte({ utilisateur, prenom, observations, onAllerConnexio
   );
 }
 
-function Connexion({ onFermer, utilisateur, onDeconnexion }) {
+function Connexion({ onFermer, utilisateur, onDeconnexion, onConnecte }) {
   const [email, setEmail] = useState("");
-  const [etat, setEtat] = useState(""); // "" | envoi | envoye | echec
+  const [etat, setEtat] = useState(""); // "" | envoi | code | verif | echec
   const [erreur, setErreur] = useState("");
+  const [mode, setMode] = useState(""); // rattachement | compteExistant | connexion
+  const [code, setCode] = useState("");
+  const [attente, setAttente] = useState(0); // secondes avant de pouvoir renvoyer
+  useEffect(() => {
+    if (attente <= 0) return;
+    const t = setTimeout(() => setAttente((a) => a - 1), 1000);
+    return () => clearTimeout(t);
+  }, [attente]);
   const [profil, setProfil] = useState([]);
   const [profilCharge, setProfilCharge] = useState(false);
 
@@ -12494,15 +12555,34 @@ function Connexion({ onFermer, utilisateur, onDeconnexion }) {
 
   async function envoyer() {
     const e = email.trim();
-    if (!e || !e.includes("@")) { setErreur("Entre une adresse email valide."); return; }
+    if (!e || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { setErreur("Entre une adresse e-mail valide."); return; }
     setEtat("envoi");
     setErreur("");
     try {
-      await envoyerLienMagique(e);
-      setEtat("envoye");
+      const m = await demanderCodeConnexion(e);
+      setMode(m);
+      setCode("");
+      setAttente(60);
+      setEtat("code");
     } catch (err) {
-      setErreur(String(err.message || "Envoi impossible") + ".");
-      setEtat("echec");
+      setErreur(String(err.message || "Envoi impossible"));
+      setEtat(etat === "code" ? "code" : "echec");
+    }
+  }
+
+  async function valider() {
+    const c = code.replace(/\D/g, "");
+    if (c.length < 6) { setErreur("Le code fait 6 chiffres."); return; }
+    setEtat("verif");
+    setErreur("");
+    try {
+      const u = await verifierCodeConnexion(email, c, mode);
+      if (!u) throw new Error("Connexion non confirmée. Demande un nouveau code.");
+      try { localStorage.setItem("biodex_compte_email", "1"); } catch {}
+      if (onConnecte) onConnecte(u);
+    } catch (err) {
+      setErreur(String(err.message || "Code refusé"));
+      setEtat("code");
     }
   }
 
@@ -12538,27 +12618,43 @@ function Connexion({ onFermer, utilisateur, onDeconnexion }) {
             </div>
           ))}
         </div>
-      ) : etat === "envoye" ? (
-        <div style={{ padding: "20px 18px", background: "linear-gradient(#232B1D, #1C2318)", border: `1px solid #A8863A`, borderRadius: 14, textAlign: "center" }}>
-          <div style={{ fontSize: 34, marginBottom: 10 }}>📬</div>
-          <div style={{ fontFamily: serif, fontSize: 18, fontWeight: 600, color: C.papier, marginBottom: 8 }}>Vérifie tes emails !</div>
-          <div style={{ fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.5 }}>
-            Un lien de connexion a été envoyé à <b style={{ color: C.ambreClair }}>{email}</b>. Ouvre-le sur cet appareil pour te connecter.
-          </div>
-          <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 14, fontStyle: "italic" }}>
-            Pas reçu ? Regarde dans les spams, ou réessaie dans quelques minutes.
+      ) : (etat === "code" || etat === "verif") ? (
+        <div>
+          <h2 style={{ fontFamily: serif, fontSize: 24, fontWeight: 600, color: C.papier, marginBottom: 6 }}>Entre le code reçu</h2>
+          <p style={{ fontFamily: sans, fontSize: 14, color: C.papierSombre, lineHeight: 1.5, marginBottom: 14 }}>
+            Un e-mail avec un code à 6 chiffres vient de partir vers <b style={{ color: C.ambreClair, wordBreak: "break-all" }}>{email.trim()}</b>. Il est valable une heure. Pas reçu ? Regarde dans les spams.
+          </p>
+          {mode === "compteExistant" && (
+            <p style={{ fontFamily: sans, fontSize: 13, color: C.papier, lineHeight: 1.5, background: C.panneau, border: `1px solid ${C.bordure}`, borderRadius: 10, padding: "10px 12px", marginBottom: 14 }}>
+              Cette adresse a déjà un compte BioDex : tu vas t'y connecter. Ta collection sur ce téléphone ne bouge pas.
+            </p>
+          )}
+          <input id="code-connexion" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 8))}
+            onKeyDown={(e) => { if (e.key === "Enter") valider(); }}
+            inputMode="numeric" autoComplete="one-time-code" placeholder="123456" aria-label="Code reçu par e-mail" autoFocus
+            style={{ width: "100%", boxSizing: "border-box", background: C.fond, color: C.papier, border: `1px solid ${C.bordure}`, borderRadius: 10, padding: "12px 14px", fontFamily: "ui-monospace, Consolas, monospace", fontSize: 26, letterSpacing: 8, textAlign: "center", outline: "none", marginBottom: 12 }} />
+          <Bouton variante="primaire" onClick={valider} disabled={etat === "verif" || code.length < 6} style={{ width: "100%" }}>
+            {etat === "verif" ? "Vérification…" : "Valider"}
+          </Bouton>
+          {erreur && <div style={{ fontFamily: sans, fontSize: 12.5, color: "#E8A88F", marginTop: 10 }}>{erreur}</div>}
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginTop: 16 }}>
+            <button onClick={() => { setEtat(""); setErreur(""); setCode(""); }} style={{ background: "none", border: "none", color: C.papierSombre, fontFamily: sans, fontSize: 13, cursor: "pointer", padding: 4 }}>Changer d'adresse</button>
+            <button onClick={envoyer} disabled={attente > 0 || etat === "verif"} style={{ background: "none", border: "none", color: attente > 0 ? C.papierSombre : C.ambreClair, fontFamily: sans, fontSize: 13, cursor: attente > 0 ? "default" : "pointer", padding: 4 }}>
+              {attente > 0 ? `Renvoyer le code (${attente} s)` : "Renvoyer le code"}
+            </button>
           </div>
         </div>
       ) : (
         <div>
-          <h2 style={{ fontFamily: serif, fontSize: 24, fontWeight: 600, color: C.papier, marginBottom: 6 }}>Se connecter</h2>
+          <h2 style={{ fontFamily: serif, fontSize: 24, fontWeight: 600, color: C.papier, marginBottom: 6 }}>Protéger mon compte</h2>
           <p style={{ fontFamily: sans, fontSize: 14, color: C.papierSombre, lineHeight: 1.5, marginBottom: 18 }}>
-            Entre ton email : tu recevras un lien de connexion à cliquer, sans mot de passe. La connexion débloque ton profil de collectionneur (comparer tes espèces avec la bande). Elle est facultative — tu peux continuer à utiliser l'appli sans compte.
+            Ajoute ton e-mail : tu recevras un code à 6 chiffres, sans mot de passe. Si tu changes ou perds ton téléphone, tu retrouves ainsi tes trouvailles partagées. Rien ne change pour la bande : ton prénom et tes publications restent les mêmes. L'adresse n'est jamais montrée aux autres.
           </p>
-          <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="ton@email.fr" autoComplete="email"
+          <input id="email-connexion" value={email} onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") envoyer(); }}
+            type="email" placeholder="ton@email.fr" autoComplete="email" aria-label="Adresse e-mail"
             style={{ width: "100%", boxSizing: "border-box", background: C.fond, color: C.papier, border: `1px solid ${C.bordure}`, borderRadius: 10, padding: "12px 14px", fontFamily: sans, fontSize: 16, outline: "none", marginBottom: 12 }} />
           <Bouton variante="primaire" onClick={envoyer} disabled={etat === "envoi"} style={{ width: "100%" }}>
-            {etat === "envoi" ? "Envoi du lien…" : "📩 Recevoir mon lien de connexion"}
+            {etat === "envoi" ? "Envoi du code…" : "Recevoir mon code"}
           </Bouton>
           {erreur && <div style={{ fontFamily: sans, fontSize: 12.5, color: "#E8A88F", marginTop: 10 }}>{erreur}</div>}
         </div>
@@ -17408,7 +17504,7 @@ function BioDex() {
           onAllerConnexion={() => setVue("connexion")} onFermer={() => { setOngletCollection("carnet"); setVue("collection"); }}
           onAjoutees={(l) => { if (l.length) setObservations((prev) => [...l, ...prev].sort((a, b) => (a.date < b.date ? 1 : -1))); }} />
       )}
-      {vue === "connexion" && <Connexion onFermer={() => setVue("accueil")} utilisateur={utilisateur} onDeconnexion={deconnexion} />}
+      {vue === "connexion" && <Connexion onFermer={() => setVue("accueil")} utilisateur={utilisateur} onDeconnexion={deconnexion} onConnecte={(u) => setUtilisateur(u)} />}
       {vue === "nouvelle" && <NouvelleObservation observations={observations} onSauver={sauverObservation} onAnnuler={() => setVue("collection")} onMettreDeCote={mettreDeCote} />}
       {vue === "edition" && selection && (
         <NouvelleObservation
