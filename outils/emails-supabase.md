@@ -1,0 +1,53 @@
+# E-mails de connexion BioDex (Supabase)
+
+À coller dans Supabase › Authentication › Emails › Templates.
+Chaque modèle contient le **code à 6 chiffres** (`{{ .Token }}`) et garde le lien en secours.
+
+## 1. « Magic Link » (connexion à un compte existant)
+
+Sujet : `Ton code BioDex : {{ .Token }}`
+
+```html
+<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#1F2419">
+  <h2 style="margin:0 0 12px">Ton code de connexion BioDex</h2>
+  <p>Tape ce code dans l'appli :</p>
+  <p style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:16px 0">{{ .Token }}</p>
+  <p style="color:#5C6152">Il est valable une heure. Si tu n'as rien demandé, ignore cet e-mail.</p>
+  <p style="color:#5C6152;font-size:13px">Tu peux aussi <a href="{{ .ConfirmationURL }}">ouvrir ce lien</a> sur le téléphone où BioDex est installé.</p>
+</div>
+```
+
+## 2. « Change Email Address » (protéger son compte, le cas le plus courant)
+
+Sujet : `Ton code BioDex : {{ .Token }}`
+
+```html
+<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#1F2419">
+  <h2 style="margin:0 0 12px">Protège ton compte BioDex</h2>
+  <p>Pour rattacher cette adresse à ton compte, tape ce code dans l'appli :</p>
+  <p style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:16px 0">{{ .Token }}</p>
+  <p style="color:#5C6152">Il est valable une heure. Si tu n'as rien demandé, ignore cet e-mail.</p>
+  <p style="color:#5C6152;font-size:13px">Tu peux aussi <a href="{{ .ConfirmationURL }}">ouvrir ce lien</a> sur le téléphone où BioDex est installé.</p>
+</div>
+```
+
+## 3. « Confirm signup » (rare : nouveau compte sans identité invisible)
+
+Sujet : `Ton code BioDex : {{ .Token }}`
+
+Même texte que le modèle 1, avec le titre « Bienvenue dans BioDex ».
+
+## Réglages SMTP (Brevo)
+
+Supabase › Authentication › Emails › SMTP Settings › Enable custom SMTP :
+
+| Champ | Valeur |
+|---|---|
+| Sender email | l'adresse validée dans Brevo |
+| Sender name | BioDex |
+| Host | smtp-relay.brevo.com |
+| Port | 587 |
+| Username | l'identifiant SMTP affiché par Brevo |
+| Password | la clé SMTP Brevo (à coller soi-même, jamais dans une conversation) |
+
+Puis Authentication › Rate Limits : passer « emails per hour » à 30 ou plus.
