@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.20";
+const VERSION = "v2.21";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -1946,6 +1946,63 @@ async function utilisateurActuel() {
 
 // Déconnexion : on quitte le compte e-mail, puis on reprend une identité
 // anonyme neuve (les publications faites sous le compte e-mail lui restent).
+// v2.21 — RGPD : tout ce que BioDex garde de la personne, dans un fichier.
+async function telechargerMesDonnees() {
+  const sb = clientSupabase();
+  if (!sb) throw new Error("Service non configuré");
+  const uid = await identitePrete();
+  if (!uid) throw new Error("Identité indisponible");
+  const { data: lu } = await sb.auth.getUser();
+  const user = lu ? lu.user : null;
+  const sortie = {
+    app: "biodex", type: "mes-donnees", genereLe: new Date().toISOString(), version: VERSION,
+    compte: { identifiant: uid, email: (user && user.email) || null, cree_le: (user && user.created_at) || null, connexion_par_email: !estAnonyme(user) },
+    tables: {},
+    a_savoir: "Ta collection complète, avec ses photos, s'exporte depuis Menu › Sauvegarde de ma boîte › Exporter. Les photos de ta sauvegarde en ligne sont listées dans observations.photos.",
+  };
+  const tables = [["posts", "owner_id"], ["commentaires", "owner_id"], ["reactions_detail", "owner_id"], ["idees", "owner_id"],
+    ["missions_validees", "owner_id"], ["profils", "owner_id"], ["cartes_ligue", "owner_id"], ["observations", "owner_id"], ["collections", "user_id"]];
+  for (const [t, col] of tables) {
+    const { data, error } = await sb.from(t).select("*").eq(col, uid).limit(10000);
+    sortie.tables[t] = error ? { erreur: error.message } : (data || []);
+  }
+  const blob = new Blob([JSON.stringify(sortie, null, 1)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "biodex-mes-donnees-" + new Date().toISOString().slice(0, 10) + ".json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return sortie;
+}
+
+// v2.21 — RGPD : effacer son compte et tout ce qui va avec (en ligne ET sur ce téléphone).
+async function supprimerMonCompte() {
+  const sb = clientSupabase();
+  if (!sb) throw new Error("Service non configuré");
+  const uid = await identitePrete();
+  if (!uid) throw new Error("Identité indisponible");
+  // 1) Les fichiers : Supabase ne les efface pas depuis la base, l'appli s'en charge.
+  const cheminMur = (url) => { const m = String(url || "").match(/\/object\/public\/photos\/([^?#]+)/); return m ? decodeURIComponent(m[1]) : null; };
+  const [p, c, o] = await Promise.all([
+    sb.from("posts").select("photo_url").eq("owner_id", uid),
+    sb.from("cartes_ligue").select("photo_url").eq("owner_id", uid),
+    sb.from("observations").select("photos").eq("owner_id", uid),
+  ]);
+  const photosMur = [...new Set([...(p.data || []), ...(c.data || [])].map((x) => cheminMur(x.photo_url)).filter(Boolean))];
+  const photosCollection = (o.data || []).flatMap((x) => x.photos || []).filter(Boolean);
+  for (let i = 0; i < photosMur.length; i += 100) await sb.storage.from("photos").remove(photosMur.slice(i, i + 100));
+  for (let i = 0; i < photosCollection.length; i += 100) await sb.storage.from(SYNC_BUCKET).remove(photosCollection.slice(i, i + 100));
+  // 2) Les données et le compte lui-même.
+  const { data, error } = await sb.rpc("supprimer_mon_compte");
+  if (error) throw erreurSupabase("supprimerMonCompte", error, "Suppression impossible (" + (error.message || "erreur") + ")");
+  // 3) Ce téléphone : session, réglages et collection.
+  try { await sb.auth.signOut({ scope: "local" }); } catch {}
+  try { localStorage.clear(); } catch {}
+  await new Promise((ok) => { try { const r = indexedDB.deleteDatabase(DB_NOM); r.onsuccess = r.onerror = r.onblocked = () => ok(); } catch { ok(); } });
+  return data;
+}
+
 async function seDeconnecter() {
   const sb = clientSupabase();
   if (!sb) return;
@@ -2070,10 +2127,33 @@ function compresserPourMur(blob, zone) {
 // on partage une zone approximative, jamais le point exact (vie privée).
 // Applique le niveau de précision choisi à une position, pour le partage au mur.
 // "exacte" : position précise · "approx" : floutée à ~1 km (2 décimales) · "masquee" : rien.
+// v2.21 — Espèces protégées ou recherchées par les collectionneurs : leur position est
+// toujours floutée à ~10 km sur le mur. Le serveur fait foi (table especes_sensibles + déclencheur
+// sur posts) ; cette copie sert à prévenir la personne avant de publier.
+const ESPECES_SENSIBLES = new Set([
+  "rosalia alpina", "cerambyx cerdo", "osmoderma eremita", "carabus solieri", "carabus auronitens",
+  "dytiscus latissimus", "graphoderus bilineatus", "buprestis splendens", "limoniscus violaceus",
+  "cucujus cinnaberinus", "rhysodes sulcatus", "parnassius apollo", "parnassius mnemosyne",
+  "parnassius phoebus", "parnassius corybas", "zerynthia polyxena", "zerynthia rumina", "papilio alexanor",
+  "papilio hospiton", "phengaris arion", "phengaris teleius", "phengaris nausithous", "phengaris alcon",
+  "maculinea arion", "maculinea teleius", "maculinea nausithous", "maculinea alcon", "lycaena dispar",
+  "lycaena helle", "euphydryas aurinia", "euphydryas maturna", "coenonympha oedippus", "coenonympha hero",
+  "lopinga achine", "proserpinus proserpina", "hyles hippophaes", "graellsia isabellae", "eriogaster catax",
+  "erebia sudetica", "fabriciana elisa", "coenagrion mercuriale", "coenagrion ornatum", "coenagrion lunulatum",
+  "oxygastra curtisii", "gomphus graslinii", "macromia splendens", "leucorrhinia pectoralis",
+  "leucorrhinia albifrons", "leucorrhinia caudalis", "ophiogomphus cecilia", "sympecma paedisca",
+  "stylurus flavipes", "saga pedo", "prionotropis hystrix", "prionotropis azami", "prionotropis rhodanica",
+]);
+function estEspeceSensible(nomSci) {
+  const b = String(nomSci || "").trim().split(/\s+/).slice(0, 2).join(" ").toLowerCase();
+  return !!b && ESPECES_SENSIBLES.has(b);
+}
+
 function positionSelonPrecision(gps, precision) {
   if (precision === "masquee") return { lat: null, lon: null };
   if (!gps || typeof gps.lat !== "number" || typeof gps.lon !== "number") return { lat: null, lon: null };
   if (precision === "exacte") return { lat: gps.lat, lon: gps.lon };
+  if (precision === "sensible") return { lat: Math.round(gps.lat * 10) / 10, lon: Math.round(gps.lon * 10) / 10 };
   // défaut : approximative ~1 km
   return { lat: Math.round(gps.lat * 100) / 100, lon: Math.round(gps.lon * 100) / 100 };
 }
@@ -2093,7 +2173,7 @@ async function publierAuMur(obs, auteur, precision, cadreMur) {
     photoUrl = pub ? pub.publicUrl : "";
   }
   // 2) insertion du post — position selon le niveau de précision choisi par l'auteur
-  const niveau = precision || "approx";
+  const niveau = estEspeceSensible(obs.nomSci) && precision !== "masquee" ? "sensible" : (precision || "approx");
   const pos = positionSelonPrecision(obs.gps, niveau);
   const post = {
     auteur: (auteur || "Anonyme").slice(0, 40),
@@ -2680,6 +2760,11 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.21", date: "2026-12", items: [
+    "🔐 Tes données, tes droits (menu › Confidentialité) : télécharge tout ce que BioDex garde de toi, ou supprime ton compte en un geste.",
+    "🛡️ Espèces protégées (Rosalie des Alpes, Grand capricorne, Damier de la succise…) : leur position est toujours floutée à ~10 km sur le mur, pour les mettre à l'abri des collectionneurs.",
+    "📜 Page de confidentialité réécrite (sauvegarde en ligne, BioCLIP, hébergeurs) et mentions légales.",
+  ] },
   { v: "2.20", date: "2026-12", items: [
     "☁️ Ta collection se sauvegarde toute seule dans ton compte, photos comprises. Sans réseau, elle attend et part au retour.",
     "📲 Nouveau téléphone ? Reconnecte-toi avec ton e-mail (menu › Protéger mon compte) : toute ta collection revient.",
@@ -5386,6 +5471,56 @@ function calculerClassement(posts, periode, raretes) {
   return Object.values(parAuteur).sort((x, y) => y.points - x.points || y.trouvailles - x.trouvailles);
 }
 
+function DroitsRgpd() {
+  const [etatDl, setEtatDl] = useState("");
+  const [ouvert, setOuvert] = useState(false);
+  const [saisie, setSaisie] = useState("");
+  const [etatSuppr, setEtatSuppr] = useState(""); // "" | encours | fait | erreur
+  const [message, setMessage] = useState("");
+  const pTxt = { fontFamily: sans, fontSize: 13, color: C.papier, lineHeight: 1.55, margin: "0 0 10px" };
+  async function telecharger() {
+    setEtatDl("Préparation…");
+    try { await telechargerMesDonnees(); setEtatDl("✓ Fichier téléchargé."); }
+    catch (e) { setEtatDl("Échec : " + String((e && e.message) || e)); }
+  }
+  async function supprimer() {
+    setEtatSuppr("encours"); setMessage("");
+    try {
+      await supprimerMonCompte();
+      setEtatSuppr("fait");
+      setTimeout(() => { try { location.reload(); } catch {} }, 4000);
+    } catch (e) { setEtatSuppr("erreur"); setMessage(String((e && e.message) || e)); }
+  }
+  if (etatSuppr === "fait") {
+    return <div style={{ ...pTxt, padding: "12px 14px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>✓ Ton compte et toutes tes données ont été supprimés. BioDex redémarre comme au premier jour.</div>;
+  }
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 4 }}>
+      <Bouton onClick={telecharger} style={{ width: "100%" }}><Icone nom="importer" taille={18} />Télécharger mes données</Bouton>
+      {etatDl && <div style={{ fontFamily: sans, fontSize: 12.5, color: C.lichen }}>{etatDl}</div>}
+      {!ouvert ? (
+        <Bouton variante="danger" onClick={() => setOuvert(true)} style={{ width: "100%" }}>Supprimer mon compte</Bouton>
+      ) : (
+        <div style={{ padding: "12px 14px", borderRadius: 10, border: "1px solid #8A4A2E", background: "linear-gradient(#2E1F16, #241812)" }}>
+          <p style={pTxt}><b style={{ color: "#E8A07E" }}>C'est définitif.</b> Seront effacés : tes publications sur le mur (et les commentaires qu'elles ont reçus), tes commentaires, réactions, idées, cartes de ligue, ton profil, ta sauvegarde en ligne, ton adresse e-mail, et ta collection sur ce téléphone.</p>
+          <p style={pTxt}>Pour garder une copie de ta collection, exporte-la d'abord.</p>
+          <Bouton onClick={() => exporterCollection().catch(() => {})} style={{ width: "100%", marginBottom: 10 }}><Icone nom="partager" taille={18} />Exporter ma collection d'abord</Bouton>
+          <label htmlFor="confirmer-suppression" style={{ ...pTxt, display: "block", marginBottom: 6 }}>Pour confirmer, tape <b>SUPPRIMER</b> :</label>
+          <input id="confirmer-suppression" value={saisie} onChange={(e) => setSaisie(e.target.value)} autoComplete="off" autoCapitalize="characters"
+            style={{ width: "100%", boxSizing: "border-box", background: C.fond, color: C.papier, border: `1px solid ${C.bordure}`, borderRadius: 10, padding: "10px 12px", fontFamily: sans, fontSize: 16, outline: "none", marginBottom: 10 }} />
+          <div style={{ display: "flex", gap: 8 }}>
+            <Bouton onClick={() => { setOuvert(false); setSaisie(""); }} style={{ flex: 1 }}>Annuler</Bouton>
+            <Bouton variante="danger" onClick={supprimer} disabled={saisie.trim().toUpperCase() !== "SUPPRIMER" || etatSuppr === "encours"} style={{ flex: 1 }}>
+              {etatSuppr === "encours" ? "Suppression…" : "Supprimer définitivement"}
+            </Bouton>
+          </div>
+          {etatSuppr === "erreur" && <div style={{ fontFamily: sans, fontSize: 12.5, color: "#E8A88F", marginTop: 8 }}>{message}. Rien n'a été effacé sur ce téléphone : réessaie, ou écris-moi.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Confidentialite({ onFermer }) {
   const p = { fontFamily: sans, fontSize: 12.5, color: C.papierClair, lineHeight: 1.6, marginBottom: 10 };
   const li = { fontFamily: sans, fontSize: 12.5, color: C.papierClair, lineHeight: 1.6, marginBottom: 6 };
@@ -5393,49 +5528,66 @@ function Confidentialite({ onFermer }) {
     <div style={{ padding: 16, maxWidth: 560, margin: "0 auto" }}>
       <Retour onClick={onFermer} />
 
-      <TitreEcran icone="cadenas" titre="Confidentialité" sous="Mise à jour : juillet 2026" />
+      <TitreEcran icone="cadenas" titre="Confidentialité" sous="Mise à jour : décembre 2026 (v2.21)" />
 
       {/* Résumé */}
       <div style={{ padding: "13px 15px", borderRadius: 14, background: "linear-gradient(135deg, #1A2820, #14201A)", border: "1px solid #2E4A3A", marginBottom: 16 }}>
         <div style={{ fontFamily: sans, fontSize: 12.5, fontWeight: 800, letterSpacing: 0.5, textTransform: "uppercase", color: "#7FC79B", marginBottom: 8 }}>L'essentiel</div>
-        <div style={li}>📱 <b style={{ color: C.papier }}>Ta collection reste sur ton téléphone.</b> Elle ne part nulle part.</div>
-        <div style={li}>🌐 <b style={{ color: C.papier }}>Seul ce que tu publies</b> sur le mur est envoyé sur un serveur.</div>
-        <div style={li}>📍 <b style={{ color: C.papier }}>Ta position exacte n'est jamais partagée par défaut</b> (floutée à ~1 km).</div>
+        <div style={li}>📱 <b style={{ color: C.papier }}>Ta collection est à toi.</b> Elle vit sur ton téléphone et se sauvegarde dans ton compte, où toi seul peux la voir.</div>
+        <div style={li}>🌐 <b style={{ color: C.papier }}>Seul ce que tu publies</b> sur le mur est visible par les autres.</div>
+        <div style={li}>📍 <b style={{ color: C.papier }}>Ta position est floutée</b> à ~1 km par défaut, et toujours à ~10 km pour les espèces protégées.</div>
+        <div style={li}>🗑️ <b style={{ color: C.papier }}>Tu peux tout télécharger ou tout effacer</b> toi-même, en bas de cette page.</div>
         <div style={{ ...li, marginBottom: 0 }}>🚫 <b style={{ color: C.papier }}>Aucune pub, aucun traqueur, aucune revente de données.</b> Jamais.</div>
       </div>
 
-      <SectionPliable icone="vibrer" titre="Ce qui reste chez toi">
-        <div style={p}>Tes observations (photos, espèce, position <b style={{ color: C.papier }}>précise</b>, biotope, date, météo, notes) sont enregistrées <b style={{ color: C.papier }}>localement</b>, dans le stockage de ton navigateur.</div>
-        <div style={p}>Elles ne sont envoyées à personne, et je n'y ai aucun accès. Si tu effaces les données de ton navigateur, elles sont perdues — pense à la fonction d'export pour les sauvegarder.</div>
+      <SectionPliable icone="vibrer" titre="Ta collection">
+        <div style={p}>Tes observations (photos, espèce, position <b style={{ color: C.papier }}>précise</b>, biotope, date, météo, notes) sont enregistrées sur ton téléphone.</div>
+        <div style={p}>Depuis décembre 2026, elles sont aussi <b style={{ color: C.papier }}>sauvegardées automatiquement dans ton compte</b> (photos allégées à 1 600 px), pour ne jamais les perdre et les retrouver sur un nouveau téléphone. Cette sauvegarde est privée : ni les autres utilisateurs ni le public n'y ont accès. En tant qu'administrateur technique, je ne la consulte pas, sauf à ta demande pour t'aider.</div>
+        <div style={{ ...p, marginBottom: 0 }}>Ton compte est d'abord une identité invisible propre à ton téléphone. Si tu ajoutes ton e-mail (« Protéger mon compte »), il sert uniquement à t'envoyer ton code de connexion et n'est jamais affiché aux autres.</div>
       </SectionPliable>
 
       <SectionPliable icone="globe" titre="Ce que tu choisis de partager">
         <div style={p}>Rien n'est partagé sans une action explicite de ta part.</div>
-        <div style={p}><b style={{ color: C.papier }}>Sur le mur commun</b>, quand tu appuies sur « Partager au mur » : la photo, ton prénom, l'espèce et le niveau de confiance, le biotope, la date, et la position selon le niveau que <b style={{ color: C.papier }}>tu</b> choisis (approximative ~1 km par défaut, exacte, ou masquée).</div>
-        <div style={p}><b style={{ color: C.papier }}>Autres fonctions sociales</b> : réactions (ton prénom), boîte à idées (prénom + texte), Ligue et classement (prénom, cartes, scores), missions validées.</div>
-        <div style={p}><b style={{ color: C.papier }}>Connexion par email (facultative)</b> : l'appli marche sans compte. Si tu te connectes, ton e-mail sert uniquement à t'envoyer ton code de connexion et à retrouver ton compte. Il n'est jamais affiché aux autres.</div>
+        <div style={p}><b style={{ color: C.papier }}>Sur le mur commun</b>, quand tu appuies sur « Partager au mur » : la photo, ton prénom, l'espèce et le niveau de confiance, le biotope, la date, et la position selon le niveau que <b style={{ color: C.papier }}>tu</b> choisis (approximative ~1 km par défaut, exacte, ou masquée). Pour les espèces protégées, la position est toujours floutée à ~10 km, même si tu as choisi « exacte ».</div>
+        <div style={{ ...p, marginBottom: 0 }}><b style={{ color: C.papier }}>Autres fonctions sociales</b> : réactions et commentaires (ton prénom), boîte à idées (prénom + texte), ligue et classements (prénom, cartes, scores), missions validées, profil (emblème, devise, secteur).</div>
       </SectionPliable>
 
       <SectionPliable icone="eclair" titre="L'identification par IA">
-        <div style={p}>Quand tu lances une identification, <b style={{ color: C.papier }}>la photo est envoyée à un service d'IA</b> (l'API d'Anthropic) pour reconnaître l'insecte. Elle transite par un serveur intermédiaire qui <b style={{ color: C.papier }}>ne la conserve pas</b>.</div>
-        
-        <div style={p}>L'appli interroge aussi iNaturalist pour estimer la rareté : seul le <b style={{ color: C.papier }}>nom scientifique</b> est transmis — jamais ta photo ni ta position.</div>
+        <div style={p}>Quand tu lances une identification, ta photo passe par un petit serveur de l'appli (Netlify), puis par <b style={{ color: C.papier }}>BioCLIP</b>, un modèle de reconnaissance du vivant qui tourne sur un ordinateur m'appartenant, en France. Si BioCLIP n'est pas sûr de lui, la photo est aussi envoyée à <b style={{ color: C.papier }}>Claude</b>, l'IA d'Anthropic. <b style={{ color: C.papier }}>Aucun de ces services ne conserve ta photo.</b></div>
+        <div style={{ ...p, marginBottom: 0 }}>Autres services consultés : <b style={{ color: C.papier }}>iNaturalist</b> reçoit seulement le nom scientifique (pour estimer la rareté), <b style={{ color: C.papier }}>Open-Meteo</b> reçoit la position de ta trouvaille pour la météo, et les fonds de carte (<b style={{ color: C.papier }}>OpenStreetMap</b>, <b style={{ color: C.papier }}>IGN</b>) voient la zone affichée. Aucun ne reçoit ton nom ni ton e-mail.</div>
       </SectionPliable>
 
-      <SectionPliable icone="dossier" titre="Où sont stockées les données partagées">
-        <div style={p}>Les données publiées sont hébergées chez <b style={{ color: C.papier }}>Supabase</b> (base de données et photos), et l'application est distribuée par <b style={{ color: C.papier }}>Netlify</b>. Ces prestataires hébergent les données ; ils n'en sont pas propriétaires.</div>
+      <SectionPliable icone="dossier" titre="Qui héberge quoi">
+        <div style={p}><b style={{ color: C.papier }}>Supabase</b> : base de données, photos du mur et sauvegarde des collections, sur des serveurs situés dans l'Union européenne (Francfort).</div>
+        <div style={p}><b style={{ color: C.papier }}>Netlify</b> : l'application et ses petits serveurs (identification), aux États-Unis.</div>
+        <div style={p}><b style={{ color: C.papier }}>Brevo</b> (France) : envoi des e-mails de code de connexion.</div>
+        <div style={p}><b style={{ color: C.papier }}>Anthropic</b> (États-Unis) : l'IA de secours pour l'identification. <b style={{ color: C.papier }}>Cloudflare</b> : le relais sécurisé vers BioCLIP.</div>
+        <div style={{ ...p, marginBottom: 0 }}>Ces prestataires hébergent ou font transiter les données pour BioDex ; ils n'en sont pas propriétaires et ne peuvent pas s'en servir pour autre chose.</div>
       </SectionPliable>
 
-      <SectionPliable icone="bouclier" titre="Tes droits">
-        <div style={p}>Tu restes <b style={{ color: C.papier }}>propriétaire des photos que tu prends</b>. En les publiant, tu acceptes simplement qu'elles soient visibles par les autres utilisateurs.</div>
-        <div style={p}>Tu peux à tout moment : consulter tes données, les corriger, <b style={{ color: C.papier }}>supprimer tes publications</b> (directement depuis l'appli) ou demander la suppression de l'ensemble de tes données, et t'opposer à leur traitement.</div>
-        <div style={{ ...p, marginBottom: 0 }}>Pour toute demande, écris à : {EMAIL_CONTACT
+      <SectionPliable icone="sablier" titre="Combien de temps">
+        <div style={{ ...p, marginBottom: 0 }}>Tes données sont gardées tant que ton compte existe. Si tu le supprimes (bouton ci-dessous), tout est effacé immédiatement, en ligne et sur ce téléphone. Les hébergeurs conservent seulement des journaux techniques quelques jours.</div>
+      </SectionPliable>
+
+      <SectionPliable icone="bouclier" titre="Tes droits" ouvertParDefaut>
+        <div style={p}>Tu restes <b style={{ color: C.papier }}>propriétaire des photos que tu prends</b>. En les publiant, tu acceptes simplement qu'elles soient visibles par les autres utilisateurs de BioDex.</div>
+        <div style={p}>Tu peux à tout moment consulter tes données, les corriger, supprimer tes publications (depuis l'appli), <b style={{ color: C.papier }}>télécharger tout ce que BioDex garde de toi</b>, ou <b style={{ color: C.papier }}>supprimer ton compte</b> :</div>
+        <DroitsRgpd />
+        <div style={{ ...p, marginTop: 12 }}>Pour toute autre demande, écris à : {EMAIL_CONTACT
           ? <a href={"mailto:" + EMAIL_CONTACT} style={{ color: C.ambreClair, fontWeight: 700, textDecoration: "underline" }}>{EMAIL_CONTACT}</a>
           : <b>(adresse de contact à renseigner)</b>}</div>
+        <div style={{ ...p, marginBottom: 0 }}>Si tu estimes que tes droits ne sont pas respectés, tu peux saisir la CNIL (cnil.fr).</div>
       </SectionPliable>
 
       <SectionPliable icone="personne" titre="Les enfants">
-        <div style={{ ...p, marginBottom: 0 }}>BioDex peut être utilisée en famille. Si un enfant l'utilise, il est recommandé qu'un parent supervise ce qui est publié sur le mur (photo, prénom, position).</div>
+        <div style={{ ...p, marginBottom: 0 }}>BioDex se partage volontiers en famille. Avant 15 ans, un enfant l'utilise avec l'accord et l'accompagnement d'un parent, qui veille à ce qui est publié sur le mur (photo, prénom, position).</div>
+      </SectionPliable>
+
+      <SectionPliable icone="livre" titre="Mentions légales">
+        <div style={p}><b style={{ color: C.papier }}>Éditeur</b> : Sylvain Mercier, particulier. BioDex est un projet personnel, non commercial. Contact : {EMAIL_CONTACT || "(à renseigner)"}.</div>
+        <div style={p}><b style={{ color: C.papier }}>Hébergeur de l'application</b> : Netlify, Inc., 101 2nd Street, San Francisco, CA 94105, États-Unis (netlify.com).</div>
+        <div style={p}><b style={{ color: C.papier }}>Hébergeur des données</b> : Supabase (supabase.com), serveurs dans l'Union européenne (Francfort).</div>
+        <div style={{ ...p, marginBottom: 0 }}><b style={{ color: C.papier }}>Propriété</b> : le code, les textes et le design de BioDex sont © 2026 Sylvain Mercier. Les photos publiées sur le mur restent la propriété de leurs auteurs.</div>
       </SectionPliable>
 
       <div style={{ marginTop: 16, padding: "12px 14px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
@@ -10517,6 +10669,11 @@ function Detail({ obs, observations, onFermer, onSupprimer, onModifier, onMajFic
                     {precisionPos === "approx" && "Une zone d'environ 1 km sera montrée, pas le point exact."}
                     {precisionPos === "masquee" && "Aucune position ne sera partagée pour cette trouvaille."}
                   </div>
+                  {estEspeceSensible(obs.nomSci) && precisionPos !== "masquee" && (
+                    <div style={{ fontFamily: sans, fontSize: 12, color: C.ambreClair, marginTop: 6, lineHeight: 1.45 }}>
+                      🛡️ Espèce protégée : sa position sera floutée à environ 10 km sur le mur, pour la mettre à l'abri des collectionneurs.
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -11190,7 +11347,7 @@ function MenuPrincipal({ utilisateur, missionsNouv, ideesNouv, onFermer, onAller
 
         {/* À propos — rarement consulté */}
         {titreSection("À propos")}
-        {item("cadenas", "Confidentialité", "Quelles données, et ce que j'en fais", () => onAller("confidentialite"), 0)}
+        {item("cadenas", "Confidentialité", "Tes données, tes droits, mentions légales", () => onAller("confidentialite"), 0)}
         {onRevoirPresentation && item("etoile", "Revoir la présentation", "L'écran de bienvenue de BioDex", () => { onFermer(); onRevoirPresentation(); }, 0)}
         {estAdmin && item("bouclier", "Administration", "Modération, stats, maintenance", () => onAller("admin"), 0)}
 
@@ -12114,7 +12271,7 @@ function Carte({ observations, onOuvrirFiche }) {
               <div style={{ fontSize: 12.5, color: C.papierSombre, marginTop: 4, lineHeight: 1.4 }}>
                 {sel.obs
                   ? <span>{dateCourte(sel.obs.date)}{sel.obs.biotope ? " · " + biotopeOf(sel.obs.biotope).emoji + " " + biotopeOf(sel.obs.biotope).label : ""}</span>
-                  : <span>{sel.post.auteur || "Anonyme"} · {dateCourte(sel.date)}{sel.post.precision === "exacte" ? "" : " · zone approximative"}</span>}
+                  : <span>{sel.post.auteur || "Anonyme"} · {dateCourte(sel.date)}{sel.post.precision === "exacte" ? "" : sel.post.precision === "sensible" ? " · zone de ~10 km (espèce protégée)" : " · zone approximative"}</span>}
               </div>
               {sel.obs && (
                 <button className="bd-press" onClick={() => onOuvrirFiche(sel.obs.id)}
