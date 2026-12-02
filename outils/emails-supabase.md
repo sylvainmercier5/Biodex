@@ -37,13 +37,29 @@ Sujet : `Ton code BioDex : {{ .Token }}`
 
 Même texte que le modèle 1, avec le titre « Bienvenue dans BioDex ».
 
+## Domaine d'envoi : larenardiere87.com (DNS chez Cloudflare)
+
+1. Cloudflare › larenardiere87.com › Email › Email Routing : activer, et créer
+   `biodex@larenardiere87.com` qui fait suivre vers ta boîte habituelle
+   (Cloudflare ajoute lui-même ses enregistrements MX et SPF).
+2. Brevo › Expéditeurs, domaines › Domaines › Ajouter `larenardiere87.com`.
+   Brevo affiche 3 ou 4 enregistrements (code Brevo, 2 DKIM, DMARC) :
+   les recopier un par un dans Cloudflare › DNS, en **DNS only** (nuage gris).
+   S'il demande un SPF, l'ajouter dans l'enregistrement SPF existant au lieu d'en créer un second.
+3. Brevo › Authentifier : tout doit passer au vert (quelques minutes à quelques heures).
+4. Brevo › Expéditeurs › Ajouter `biodex@larenardiere87.com`, nom « BioDex ».
+
+Ne PAS encore faire pointer l'appli vers le domaine : changer d'adresse vide la
+collection locale de chaque téléphone (le stockage est lié à l'adresse). À faire
+seulement après la v2.20, quand les collections sont sauvegardées en ligne.
+
 ## Réglages SMTP (Brevo)
 
 Supabase › Authentication › Emails › SMTP Settings › Enable custom SMTP :
 
 | Champ | Valeur |
 |---|---|
-| Sender email | l'adresse validée dans Brevo |
+| Sender email | biodex@larenardiere87.com |
 | Sender name | BioDex |
 | Host | smtp-relay.brevo.com |
 | Port | 587 |
