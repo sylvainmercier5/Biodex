@@ -6,6 +6,6 @@ credentials-file: /home/sylvain/.cloudflared/43ab7eb3-ff41-48c9-ac40-c98ad429eef
 
 ingress:
   - hostname: bioclip.larenardiere87.com
-    path: ^/identifier$
+    path: ^/(identifier|etat)$   # /etat (v2.22) : lu par la surveillance, sans secret
     service: http://127.0.0.1:8192
   - service: http_status:404
