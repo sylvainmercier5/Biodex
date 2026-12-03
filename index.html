@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.30";
+const VERSION = "v2.31";
 // v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
@@ -2823,6 +2823,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.31", date: "2026-12", items: [
+    "✏️ Sur le mur, les trouvailles renommées par le relecteur Goupil portent maintenant une pastille « Renommé par Goupil ».",
+  ] },
   { v: "2.30", date: "2026-12", items: [
     "✏️ Le relecteur Goupil (BioCLIP 2.5) a corrigé le nom de certaines anciennes trouvailles, quand il était sûr de lui. Le nom d'origine reste indiqué sur la fiche.",
   ] },
@@ -7585,16 +7588,24 @@ const STATUTS_SUGGESTION = {
   refusee: { ico: "🙂", libelle: "a gardé son nom" },
   retiree: { ico: "↩️", libelle: "retirée" },
 };
+// v2.31 — Pastille du mur : nom corrigé par Goupil.
+function BadgeGoupil() {
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontFamily: sans, fontSize: 11.5, fontWeight: 700, padding: "2px 9px", borderRadius: 18, background: "rgba(43,34,24,.92)", border: "1px solid #8A6E4E", color: "#E8C79A" }}>✏️ Renommé par Goupil</span>;
+}
+
 function AdminGoupil({ allerValider }) {
   const { d, etat, err, charger, enCours, maj } = useAdminRpc("admin_goupil");
   const [explication, setExplication] = useState(null);
+  const [toutJournal, setToutJournal] = useState(false);
+  const [annulEnCours, setAnnulEnCours] = useState(null);
+  const [annulMsg, setAnnulMsg] = useState(null);
   if (etat === "chargement") return <Chargement />;
   if (etat === "echec") return <Erreur onReessayer={charger}>Goupil indisponible ({err}).</Erreur>;
   const av = d.avis || {};
   const total = av.total || 0;
   const pv = av.par_verdict || {};
   const at = d.a_traiter || {};
-  const ouvert = explication == null ? total === 0 : explication;
+  const ouvert = explication == null ? total === 0 && !(d.renommees || {}).total : explication;
   const texte = { fontFamily: sans, fontSize: 12.5, color: C.papierClair, lineHeight: 1.55 };
   const petit = { fontFamily: sans, fontSize: 11.5, color: C.papierSombre, lineHeight: 1.45 };
   // Bilan : ce que tes décisions disent de ses avis.
@@ -7619,13 +7630,51 @@ function AdminGoupil({ allerValider }) {
     <div style={{ display: "grid", gap: 12 }}>
       <BarreMaj maj={maj} enCours={enCours} err={etat === "ok" && err} onRafraichir={() => charger()} />
 
-      {/* 1. État */}
+      {/* v2.31 — 0. Ce que Goupil a fait, ou pas, en un coup d'œil. */}
+      {(() => {
+        const rn = d.renommees || {};
+        const jour = (t) => t ? new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) : "";
+        const ETATS = { fait: ["✅", "Fait", "#7FA35E"], attente: ["⏸️", "Pas encore", "#D9A84E"], jamais: ["🚫", "Jamais", C.papierSombre] };
+        const lignes = [
+          { ico: "✏️", quoi: "Renommer des trouvailles", etat: rn.total ? "fait" : "attente",
+            detail: rn.total ? rn.total + " anciennes trouvailles renommées le " + jour(rn.dernier) + " · " + (rn.a_revoir || 0) + " pas encore vues par toi (liste plus bas)" : "Aucune trouvaille renommée." },
+          { ico: "🔎", quoi: "Donner son avis sur chaque trouvaille", etat: total ? "fait" : "attente",
+            detail: total ? total + " avis reçus · dernier " + ilYa(av.dernier) : "0 avis reçu ici. Ses avis sont prêts sur ton PC : ils n'arrivent qu'après ton oui dans la conversation Goupil." },
+          { ico: "💬", quoi: "Écrire aux auteurs", etat: nbSugg ? "fait" : "attente",
+            detail: nbSugg ? nbSugg + " message" + (nbSugg > 1 ? "s" : "") + " envoyé" + (nbSugg > 1 ? "s" : "") + ", toujours après ta validation" : "Aucun message envoyé." },
+          { ico: "🗑️", quoi: "Valider, supprimer, toucher aux photos", etat: "jamais", detail: "Ça reste toujours ta décision." },
+        ];
+        return (
+          <div style={{ ...CARTE_ADMIN, borderColor: "#6B4F30" }}>
+            <div style={TITRE_ADMIN}>🦊 Ce que Goupil a fait</div>
+            <div style={{ display: "grid", gap: 9 }}>
+              {lignes.map((l) => {
+                const [ico, mot, coul] = ETATS[l.etat];
+                return (
+                  <div key={l.quoi} style={{ display: "flex", gap: 9, alignItems: "flex-start" }}>
+                    <span style={{ fontSize: 17, lineHeight: 1.2, flexShrink: 0 }}>{l.ico}</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
+                        <span style={{ fontFamily: sans, fontSize: 13, fontWeight: 700, color: C.papier }}>{l.quoi}</span>
+                        <span style={{ flexShrink: 0, fontFamily: sans, fontSize: 11.5, fontWeight: 700, color: coul }}>{ico} {mot}</span>
+                      </div>
+                      <div style={petit}>{l.detail}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 1. État des avis */}
       <div style={{ ...CARTE_ADMIN, borderColor: total ? "#4E6B3A" : "#8A6E2E" }}>
-        <div style={TITRE_ADMIN}>🦊 Le relecteur Goupil</div>
+        <div style={TITRE_ADMIN}>🔎 Ses avis</div>
         {total === 0 ? (
           <div style={texte}>
             <b style={{ color: C.ambreClair }}>Aucun avis reçu pour l'instant.</b> Goupil fait son analyse sur ton PC ; il n'envoie ses avis à BioDex
-            qu'une fois que tu l'as autorisé, dans la conversation Goupil.
+            qu'une fois que tu l'as autorisé, dans la conversation Goupil. Les renommages, eux, sont déjà faits (voir plus haut).
           </div>
         ) : (
           <>
@@ -7662,7 +7711,9 @@ function AdminGoupil({ allerValider }) {
             <div>1. Il lit chaque trouvaille du mur : la photo et le nom annoncé (jamais la position).</div>
             <div>2. Il passe la photo dans son modèle, sans la garder.</div>
             <div>3. Il compare avec le nom annoncé et envoie ici un <b>verdict</b> : d'accord, espèce voisine, autre famille, autre groupe, pas sûr…</div>
-            <div>4. Les désaccords remontent en tête de « À valider ». <b>Il ne valide, ne corrige et ne supprime jamais rien</b> : tu décides.</div>
+            <div>4. Les désaccords remontent en tête de « À valider ». <b>Il ne valide et ne supprime jamais rien</b> : tu décides.</div>
+            <div>5. <b>Une exception, à ta demande (3 décembre) :</b> il a renommé les anciennes trouvailles d'avant BioCLIP où il était sûr à 95 %.
+              L'ancien nom est gardé, affiché sur la fiche, et tu peux le remettre d'un geste.</div>
             <div style={{ color: C.papierSombre }}>
               Personne d'autre ne voit ces avis. Il peut aussi rédiger un message gentil pour l'auteur (« elle me fait plutôt penser à… »),
               qui ne part que si tu le valides dans Goupil.
@@ -7675,19 +7726,52 @@ function AdminGoupil({ allerValider }) {
         )}
       </div>
 
-      {/* v2.30 — Goupil shérif : ses corrections. */}
-      {(d.renommees || {}).total > 0 && (
-        <button onClick={() => allerValider("prioritaires")} style={{ ...CARTE_ADMIN, textAlign: "left", cursor: "pointer", borderColor: "#6B4F30", color: "inherit" }}>
-          <div style={TITRE_ADMIN}>✏️ Shérif : noms corrigés par Goupil</div>
-          <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontFamily: serif, fontSize: 26, fontWeight: 700, color: C.ambreClair }}>{d.renommees.total}</span>
-            <span style={petit}>trouvailles renommées{d.renommees.dernier ? " · " + ilYa(d.renommees.dernier) : ""} · dont {d.renommees.a_revoir} pas encore vues par toi ›</span>
+      {/* v2.31 — Journal des renommages : avant → maintenant, une ligne par trouvaille. */}
+      {(d.renommees_liste || []).length > 0 && (
+        <div style={{ ...CARTE_ADMIN, borderColor: "#6B4F30" }}>
+          <div style={TITRE_ADMIN}>✏️ Ses renommages ({d.renommees_liste.length})</div>
+          <div style={{ ...petit, marginBottom: 9 }}>
+            Barré : le nom publié à l'origine. En dessous : le nom donné par Goupil, celui affiché sur le mur.
+            {" "}✅ = tu l'as vu et validé · ⏳ = pas encore vu.
           </div>
-          <div style={{ ...petit, marginTop: 5 }}>
-            Trouvailles d'avant BioCLIP, quand Goupil est sûr à 95 % : désaccords de famille ou de groupe, et noms précisés jusqu'à l'espèce.
-            L'ancien nom reste affiché sur la fiche ; « Remettre le nom d'origine » ou ta propre correction passent toujours avant Goupil.
+          {annulMsg && <div style={{ ...petit, color: C.ambreClair, marginBottom: 8 }}>{annulMsg}</div>}
+          <div style={{ display: "grid", gap: 8 }}>
+            {(toutJournal ? d.renommees_liste : d.renommees_liste.slice(0, 10)).map((x) => {
+              const vu = x.statut_validation !== "non_verifie";
+              const st = STATUTS_VALIDATION[x.statut_validation] || STATUTS_VALIDATION.non_verifie;
+              return (
+                <div key={x.id} style={{ display: "flex", gap: 9, alignItems: "center", minWidth: 0 }}>
+                  {x.photo_url
+                    ? <img src={x.photo_url} alt="" loading="lazy" decoding="async" style={{ width: 46, height: 46, flexShrink: 0, objectFit: "cover", borderRadius: 8, background: "#000" }} />
+                    : <div style={{ width: 46, height: 46, flexShrink: 0, borderRadius: 8, background: C.fond }} />}
+                  <div style={{ minWidth: 0, flex: 1, fontFamily: sans, fontSize: 12, lineHeight: 1.4 }}>
+                    <div style={{ color: C.papierSombre, textDecoration: "line-through", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.nom_avant || x.nom_sci_avant || "Sans nom"}</div>
+                    <div style={{ color: "#E8C79A", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>→ {nomPost(x, "?")}{x.espece_sci && x.espece_sci !== x.espece ? <i style={{ fontWeight: 400 }}> {x.espece_sci}</i> : null}</div>
+                  </div>
+                  <span title={vu ? st.libelle : "Pas encore vue par toi"} style={{ flexShrink: 0, fontSize: 14 }}>{vu ? st.ico : "⏳"}</span>
+                  <button aria-label={"Remettre le nom d'origine : " + (x.nom_avant || "")} disabled={annulEnCours === x.id} title="Remettre le nom d'origine"
+                    onClick={async () => {
+                      setAnnulEnCours(x.id); setAnnulMsg(null);
+                      try {
+                        const r = await rpcAdmin("admin_annuler_goupil", { p_id: x.id });
+                        if (!r || !r.ok) throw new Error((r && r.raison) || "refusé");
+                        invaliderCacheValidation(); delete _cacheAdmin["rpc:admin_goupil"];
+                        setAnnulMsg("↩️ Nom d'origine remis : " + (x.nom_avant || x.nom_sci_avant || "trouvaille"));
+                        await charger();
+                      } catch (e) { setAnnulMsg("❌ " + ((e && e.message) || "Échec")); }
+                      setAnnulEnCours(null);
+                    }}
+                    style={{ flexShrink: 0, fontFamily: sans, fontSize: 14, padding: "5px 8px", borderRadius: 8, cursor: "pointer", border: "1px solid #6B4F30", background: "transparent", color: "#E8C79A", opacity: annulEnCours === x.id ? 0.4 : 1 }}>↩️</button>
+                </div>
+              );
+            })}
           </div>
-        </button>
+          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+            {d.renommees_liste.length > 10 && <Bouton onClick={() => setToutJournal(!toutJournal)} style={{ flex: 1 }}>{toutJournal ? "Réduire" : "Voir les " + d.renommees_liste.length}</Bouton>}
+            <Bouton onClick={() => allerValider("prioritaires")} style={{ flex: 1 }}>Les vérifier dans « À valider »</Bouton>
+          </div>
+          <div style={{ ...petit, marginTop: 7 }}>↩️ remet tout de suite le nom d'origine. Ta propre correction passe toujours avant Goupil.</div>
+        </div>
       )}
 
       {/* 3. À traiter */}
@@ -15029,10 +15113,10 @@ function MurCommun({ prenom, onDefinirPrenom, onMarquerReactionsVues, onOuvrirPr
                 <img src={p.photo_url} alt={nomPost(p)} loading="lazy" style={{ width: "100%", aspectRatio: "4 / 3", objectFit: "cover", display: "block", background: "#0F130C" }} />
                 {eclat === p.id && <span className="bd-eclat-feu" aria-hidden="true">🔥</span>}
                 <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "30px 14px 10px", background: "linear-gradient(transparent, rgba(10,13,8,.9))" }}>
-                  {(BadgeRarete({ count: raretes[cleEspeceMur(p)] }) || BadgeHesitation({ confiance: p.confiance })) && (
+                  {(BadgeRarete({ count: raretes[cleEspeceMur(p)] }) || p.renomme_par === "goupil" || BadgeHesitation({ confiance: p.confiance })) && (
                     <span style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 5 }}>
                       <BadgeRarete count={raretes[cleEspeceMur(p)]} />
-                      <BadgeHesitation confiance={p.confiance} />
+                      {p.renomme_par === "goupil" ? <BadgeGoupil /> : <BadgeHesitation confiance={p.confiance} />}
                     </span>
                   )}
                   {nomPost(p)
@@ -15049,7 +15133,7 @@ function MurCommun({ prenom, onDefinirPrenom, onMarquerReactionsVues, onOuvrirPr
                   ? <span style={{ fontFamily: serif, fontSize: 18, fontWeight: 600, fontStyle: (p.espece || "").trim() ? "normal" : "italic", color: C.papier }}>{nomPost(p)}</span>
                   : <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "3px 10px", borderRadius: 18, background: "linear-gradient(#2A2410, #221C0C)", border: "1px solid #B8862E", color: "#E4C878" }}>❓ À identifier</span>}
                 <BadgeRarete count={raretes[cleEspeceMur(p)]} />
-                <BadgeHesitation confiance={p.confiance} />
+                {p.renomme_par === "goupil" ? <BadgeGoupil /> : <BadgeHesitation confiance={p.confiance} />}
               </div>
             )}
             {p.note && <div style={{ fontFamily: sans, fontSize: 13, color: C.papier, lineHeight: 1.5, padding: "8px 14px 0", fontStyle: "italic" }}>« {p.note} »</div>}
