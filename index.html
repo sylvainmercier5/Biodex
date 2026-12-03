@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.24";
+const VERSION = "v2.25";
 // v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
@@ -2823,6 +2823,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.25", date: "2026-12", items: [
+    "💶 Administration : onglets « Dépenses » (coût IA par jour, par mois, par chemin et par modèle, projection de fin de mois) et « Stockage » (base et fichiers face aux limites Supabase, croissance, sauvegardes).",
+  ] },
   { v: "2.24", date: "2026-12", items: [
     "🩺 Administration : nouvel onglet « Santé » (services, incidents, budget, identifications du jour, sauvegardes, comptes, activité semaine par semaine).",
   ] },
@@ -6805,6 +6808,260 @@ function AdminSante() {
   );
 }
 
+// v2.25 — Briques communes des onglets admin « Dépenses » et « Stockage ».
+const dollarsAdmin = (micro, dec = 2) => ((micro || 0) / 1e6).toFixed(dec).replace(".", ",") + " $";
+const tailleAdmin = (o) => {
+  o = o || 0;
+  if (o >= 1073741824) return (o / 1073741824).toFixed(2).replace(".", ",") + " Go";
+  if (o >= 1048576) return (o / 1048576).toFixed(1).replace(".", ",") + " Mo";
+  return Math.round(o / 1024) + " Ko";
+};
+function useAdminRpc(nom) {
+  const [d, setD] = useState(null);
+  const [etat, setEtat] = useState("chargement");
+  const [err, setErr] = useState("");
+  const charger = async () => {
+    setEtat("chargement");
+    try {
+      const sb = clientSupabase();
+      if (!sb) throw new Error("Service non configuré");
+      const { data, error } = await avecDelai(sb.rpc(nom), 15000, nom);
+      if (error) throw error;
+      setD(data); setEtat("ok");
+    } catch (e) { setErr(String((e && e.message) || e)); setEtat("echec"); }
+  };
+  useEffect(() => { charger(); }, []);
+  return { d, etat, err, charger };
+}
+const CARTE_ADMIN = { minWidth: 0, background: C.panneau, border: `1px solid ${C.bordure}`, borderRadius: 14, padding: 14 };
+const TITRE_ADMIN = { fontFamily: sans, fontSize: 11, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: C.lichen, marginBottom: 9 };
+// Histogramme simple : une barre par point, la valeur au-dessus, la légende des extrémités en dessous.
+function BarresAdmin({ points, valeur, etiquette, format, couleur, hauteur = 80, debut, fin }) {
+  const max = Math.max(1e-9, ...points.map(valeur));
+  // Au-delà de 8 barres, les valeurs ne tiennent plus sur un téléphone : résumé en dessous.
+  const montrerValeurs = points.length <= 8;
+  const dernier = points.length ? valeur(points[points.length - 1]) : 0;
+  const total = points.reduce((t, p) => t + valeur(p), 0);
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "flex-end", gap: points.length > 20 ? 2 : 4, height: hauteur + 14, overflow: "hidden" }}>
+        {points.map((p, i) => {
+          const v = valeur(p);
+          return (
+            <div key={i} title={etiquette(p) + " : " + format(v)} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%" }}>
+              {montrerValeurs && <div style={{ fontFamily: sans, fontSize: 9, color: C.papierSombre, marginBottom: 2, whiteSpace: "nowrap" }}>{v ? format(v) : ""}</div>}
+              <div style={{ width: "100%", height: Math.max(2, (v / max) * hauteur), borderRadius: "3px 3px 0 0", background: v ? (couleur || C.ambre) : C.bordure }} />
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontFamily: sans, fontSize: 10.5, color: C.papierSombre, marginTop: 4 }}>
+        <span>{debut}</span><span>{fin}</span>
+      </div>
+      {!montrerValeurs && (
+        <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papier, marginTop: 6 }}>
+          Total {format(total)} · max {format(max === 1e-9 ? 0 : max)} · dernier {format(dernier)}
+        </div>
+      )}
+    </div>
+  );
+}
+// Jauge horizontale « utilisé / limite ».
+function JaugeAdmin({ utilise, limite, libelle }) {
+  const part = limite ? utilise / limite : 0;
+  const c = part >= 0.85 ? C.rouge : part >= 0.6 ? C.ambre : C.lichen;
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", columnGap: 10, fontFamily: sans, fontSize: 12.5, marginBottom: 4 }}>
+        <span style={{ color: C.papier, fontWeight: 600 }}>{libelle}</span>
+        <span style={{ color: C.papierSombre }}>{tailleAdmin(utilise)} / {tailleAdmin(limite)} · {Math.round(part * 100)} %</span>
+      </div>
+      <div style={{ height: 8, borderRadius: 4, background: C.fond, overflow: "hidden" }}>
+        <div style={{ width: Math.min(100, Math.max(1, part * 100)) + "%", height: "100%", background: c }} />
+      </div>
+    </div>
+  );
+}
+// Répartition en barres horizontales (sources, modes, modèles…).
+function RepartitionAdmin({ lignes, nom, valeur, detail }) {
+  const total = lignes.reduce((t, l) => t + valeur(l), 0) || 1;
+  return lignes.map((l, i) => (
+    <div key={i} style={{ marginBottom: 8 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", columnGap: 8, fontFamily: sans, fontSize: 12.5 }}>
+        <span style={{ color: C.papier, wordBreak: "break-word" }}>{nom(l)}</span>
+        <span style={{ color: C.papierSombre, textAlign: "right" }}>{detail(l)}</span>
+      </div>
+      <div style={{ height: 5, borderRadius: 3, background: C.fond, marginTop: 3, overflow: "hidden" }}>
+        <div style={{ width: Math.max(1, (valeur(l) / total) * 100) + "%", height: "100%", background: C.ambre }} />
+      </div>
+    </div>
+  ));
+}
+const NOMS_SOURCES = { bioclip: "BioCLIP sûr (Haiku complète la fiche)", "claude+bioclip": "Claude vision, aidé par BioCLIP", claude: "Claude vision seul", fiche: "Fiches d'espèce", carte: "Cartes de jeu", affinage: "Dialogue d'affinage" };
+const NOMS_MODES = { identification: "Identification photo", affinage: "Affinage", fiche: "Fiche d'espèce", carte: "Carte de jeu" };
+
+function AdminDepenses() {
+  const { d, etat, err, charger } = useAdminRpc("admin_depenses");
+  if (etat === "chargement") return <Chargement />;
+  if (etat === "echec") return <Erreur onReessayer={charger}>Dépenses indisponibles ({err}).</Erreur>;
+  const mois = d.mois || [];
+  const courant = mois[mois.length - 1] || { micro: 0, plafond: 0, appels: 0, mois: "" };
+  const maintenant = new Date();
+  const jourDuMois = maintenant.getDate();
+  const joursDansMois = new Date(maintenant.getFullYear(), maintenant.getMonth() + 1, 0).getDate();
+  const projection = jourDuMois ? (courant.micro / jourDuMois) * joursDansMois : 0;
+  const jours = d.jours || [];
+  const total30 = jours.reduce((t, j) => t + j.micro, 0);
+  const appels30 = jours.reduce((t, j) => t + j.appels, 0);
+  const idj = d.identifications_jours || [];
+  const jourCourt = (iso) => new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Ce mois-ci</div>
+          <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair }}>{dollarsAdmin(courant.micro)}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre }}>sur {dollarsAdmin(courant.plafond)} · {courant.appels} appels</div>
+        </div>
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Fin de mois estimée</div>
+          <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: courant.plafond && projection > courant.plafond * 0.9 ? C.rouge : C.ambreClair }}>{dollarsAdmin(projection)}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre }}>au rythme actuel ({jourDuMois}/{joursDansMois} j)</div>
+        </div>
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Coût moyen</div>
+          <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair }}>{appels30 ? dollarsAdmin(total30 / appels30, 4) : courant.appels ? dollarsAdmin(courant.micro / courant.appels, 4) : "—"}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre }}>par appel à l'IA</div>
+        </div>
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Pour 20 $</div>
+          <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair }}>{appels30 && total30 ? Math.floor(20e6 / (total30 / appels30)).toLocaleString("fr-FR") : "—"}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre }}>appels possibles au coût moyen</div>
+        </div>
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Dépenses IA par jour · 30 jours</div>
+        <BarresAdmin points={jours} valeur={(j) => j.micro} etiquette={(j) => jourCourt(j.jour)} format={(v) => dollarsAdmin(v)}
+          debut={jours.length ? jourCourt(jours[0].jour) : ""} fin="aujourd'hui" />
+        {d.debut_journal
+          ? <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 6 }}>Détail enregistré depuis le {new Date(d.debut_journal).toLocaleDateString("fr-FR")}.</div>
+          : <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 6 }}>Le détail par jour s'enregistre à partir de la v2.25 : le graphique se remplira avec les prochaines identifications.</div>}
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Dépenses IA par mois</div>
+        <BarresAdmin points={mois} valeur={(m) => m.micro} etiquette={(m) => m.mois} format={(v) => dollarsAdmin(v)} couleur={C.lichen}
+          debut={mois.length ? mois[0].mois : ""} fin={courant.mois} />
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Identifications par jour · 30 jours</div>
+        <BarresAdmin points={idj} valeur={(j) => j.n} etiquette={(j) => jourCourt(j.jour) + " (" + j.personnes + " pers.)"} format={(v) => String(v)} couleur={C.lichen}
+          debut={idj.length ? jourCourt(idj[0].jour) : ""} fin="aujourd'hui" />
+        <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 6 }}>Demandes d'identification et d'affinage, comptées depuis la v2.22 (limite : 40 par personne et par jour).</div>
+      </div>
+
+      {(d.par_source || []).length > 0 && (
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Par chemin · 30 jours</div>
+          <RepartitionAdmin lignes={d.par_source} nom={(l) => NOMS_SOURCES[l.source] || l.source} valeur={(l) => l.micro}
+            detail={(l) => dollarsAdmin(l.micro) + " · " + l.appels + " appel" + (l.appels > 1 ? "s" : "")} />
+        </div>
+      )}
+      {(d.par_modele || []).length > 0 && (
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Par modèle · 30 jours</div>
+          <RepartitionAdmin lignes={d.par_modele} nom={(l) => l.modele} valeur={(l) => l.micro}
+            detail={(l) => dollarsAdmin(l.micro) + " · " + l.appels} />
+        </div>
+      )}
+      {(d.par_mode || []).length > 0 && (
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Par usage · 30 jours</div>
+          <RepartitionAdmin lignes={d.par_mode} nom={(l) => NOMS_MODES[l.mode] || l.mode} valeur={(l) => l.micro}
+            detail={(l) => dollarsAdmin(l.micro) + " · " + l.appels} />
+        </div>
+      )}
+
+      <div style={{ ...CARTE_ADMIN, fontFamily: sans, fontSize: 12, color: C.papierSombre, lineHeight: 1.55 }}>
+        <b style={{ color: C.papier }}>Les autres coûts</b> ne sont pas lisibles depuis l'appli :<br />
+        · Netlify (crédits, déploiements) : <a href="https://app.netlify.com/projects/lucanus/usage" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>tableau d'usage ↗</a><br />
+        · Supabase (offre gratuite, trafic sortant) : <a href="https://supabase.com/dashboard/project/vnoagcaaeqzwnfylmqvn/usage" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>usage ↗</a><br />
+        · Claude (facture réelle) : <a href="https://console.anthropic.com/settings/usage" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>console ↗</a><br />
+        · BioCLIP : gratuit (ton ordinateur spotyserbe).
+      </div>
+      <Bouton onClick={charger} style={{ width: "100%" }}>↻ Rafraîchir</Bouton>
+    </div>
+  );
+}
+
+function AdminStockage() {
+  const { d, etat, err, charger } = useAdminRpc("admin_stockage");
+  if (etat === "chargement") return <Chargement />;
+  if (etat === "echec") return <Erreur onReessayer={charger}>Stockage indisponible ({err}).</Erreur>;
+  const buckets = d.buckets || [];
+  const totalFichiers = buckets.reduce((t, b) => t + (b.octets || 0), 0);
+  const cr = d.croissance || [];
+  const cs = d.comptes_semaines || [];
+  const semCourt = (iso) => new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+  const NOMS_BUCKETS = { photos: "Photos du mur (publiques)", collections: "Collections sauvegardées (privées)", sauvegardes: "Sauvegardes de la base (privées)" };
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Offre gratuite Supabase</div>
+        <JaugeAdmin libelle="Base de données" utilise={d.base_octets} limite={d.base_limite} />
+        <JaugeAdmin libelle="Fichiers (photos…)" utilise={totalFichiers} limite={d.fichiers_limite} />
+        <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, lineHeight: 1.5 }}>
+          Au-delà, Supabase bloque les écritures ou demande l'offre Pro (25 $/mois : 8 Go de base, 100 Go de fichiers). Le trafic sortant (5 Go/mois) n'est visible que sur <a href="https://supabase.com/dashboard/project/vnoagcaaeqzwnfylmqvn/usage" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>le tableau Supabase ↗</a>.
+        </div>
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Espaces de fichiers</div>
+        {buckets.map((b) => (
+          <div key={b.bucket} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "7px 0", borderBottom: `1px solid ${C.bordure}`, fontFamily: sans, fontSize: 12.5 }}>
+            <span style={{ color: C.papier }}>{NOMS_BUCKETS[b.bucket] || b.bucket}</span>
+            <span style={{ color: C.papierSombre, textAlign: "right", flexShrink: 0 }}>{tailleAdmin(b.octets)} · {b.fichiers} fichier{b.fichiers > 1 ? "s" : ""}</span>
+          </div>
+        ))}
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Fichiers ajoutés par semaine</div>
+        <BarresAdmin points={cr} valeur={(x) => x.octets} etiquette={(x) => semCourt(x.semaine) + " (" + x.fichiers + " fichiers)"} format={tailleAdmin}
+          debut={cr.length ? semCourt(cr[0].semaine) : ""} fin="cette semaine" />
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Plus grosses tables</div>
+        <RepartitionAdmin lignes={d.tables || []} nom={(t) => t.nom.replace(/^public\./, "")} valeur={(t) => t.octets}
+          detail={(t) => tailleAdmin(t.octets) + " · ~" + (t.lignes || 0).toLocaleString("fr-FR") + " lignes"} />
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Nouvelles identités par semaine</div>
+        <BarresAdmin points={cs} valeur={(x) => x.nouveaux} etiquette={(x) => semCourt(x.semaine) + " (" + x.proteges + " protégées)"} format={(v) => String(v)} couleur={C.lichen}
+          debut={cs.length ? semCourt(cs[0].semaine) : ""} fin="cette semaine" />
+        <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 6 }}>Chaque visite de l'appli crée une identité : ce chiffre compte aussi les simples curieux et les robots.</div>
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Sauvegardes de la base · 14 jours gardés</div>
+        {(d.sauvegardes || []).length === 0 && <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre }}>Aucune pour l'instant.</div>}
+        {(d.sauvegardes || []).map((x) => (
+          <div key={x.nom} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${C.bordure}`, fontFamily: sans, fontSize: 12.5 }}>
+            <span style={{ color: C.papier }}>{x.nom.replace("biodex-", "").replace(".json.gz", "")}</span>
+            <span style={{ color: C.papierSombre }}>{tailleAdmin(x.octets)} · {new Date(x.quand).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>
+          </div>
+        ))}
+        <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 6 }}>Une copie part aussi chaque nuit sur spotyserbe (60 jours gardés).</div>
+      </div>
+      <Bouton onClick={charger} style={{ width: "100%" }}>↻ Rafraîchir</Bouton>
+    </div>
+  );
+}
+
 function Administration({ onFermer }) {
   const [onglet, setOnglet] = useState("sante"); // sante | stats | mur | idees | membres | avis | commentaires | journal | maintenance
   const [posts, setPosts] = useState([]);
@@ -6910,6 +7167,8 @@ function Administration({ onFermer }) {
 
       <div style={{ display: "flex", gap: 7, overflowX: "auto", paddingBottom: 4, marginBottom: 14 }}>
         {ongletBtn("sante", "🩺 Santé")}
+        {ongletBtn("depenses", "💶 Dépenses")}
+        {ongletBtn("stockage", "💾 Stockage")}
         {ongletBtn("stats", "📊 Stats")}
         {ongletBtn("mur", "🌐 Mur " + posts.length)}
         {ongletBtn("idees", "💡 Idées " + idees.length)}
@@ -6927,8 +7186,10 @@ function Administration({ onFermer }) {
       )}
 
       {onglet === "sante" && <AdminSante />}
-      {onglet !== "sante" && etat === "chargement" && <Chargement />}
-      {onglet !== "sante" && etat === "echec" && <Erreur>Impossible de charger les données. Vérifie ta connexion.</Erreur>}
+      {onglet === "depenses" && <AdminDepenses />}
+      {onglet === "stockage" && <AdminStockage />}
+      {!["sante", "depenses", "stockage"].includes(onglet) && etat === "chargement" && <Chargement />}
+      {!["sante", "depenses", "stockage"].includes(onglet) && etat === "echec" && <Erreur>Impossible de charger les données. Vérifie ta connexion.</Erreur>}
 
       {etat === "ok" && onglet === "stats" && (
         <div>

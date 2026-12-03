@@ -150,6 +150,21 @@ async function reserverBudget(micro) {
     return { autorise: true, micro_restant: null };
   }
 }
+// v2.25 — Journal quotidien des dépenses (écran admin « Dépenses ») : une ligne par
+// jour, mode, chemin (bioclip / claude…) et modèle. Jamais bloquant.
+async function noterDepense(mode, source, modele, micro) {
+  if (!BUDGET_ACTIF) return;
+  try {
+    const h = { "Content-Type": "application/json", apikey: SB_SERVICE };
+    if (SB_SERVICE.split(".").length === 3) h.Authorization = "Bearer " + SB_SERVICE;
+    const r = await fetch(SB_URL.replace(/\/$/, "") + "/rest/v1/rpc/noter_depense_ia", {
+      method: "POST", headers: h,
+      body: JSON.stringify({ p_mode: mode, p_source: source, p_modele: modele, p_micro: Math.max(0, Math.round(micro || 0)) }),
+    });
+    if (!r.ok) console.error("journal dépenses : réponse", r.status);
+  } catch (e) { console.error("journal dépenses : impossible", String(e).slice(0, 120)); }
+}
+
 // Corrige la réservation avec la consommation réelle (delta négatif le plus souvent).
 async function ajusterBudget(delta) {
   if (!BUDGET_ACTIF || !delta) return;
@@ -520,8 +535,9 @@ exports.handler = async (event) => {
     const data = await reponse.json();
 
     // Consommation réelle : on remplace l'estimation par le chiffre exact.
+    let microReel = microEstime;
     if (data && data.usage) {
-      const microReel = microDollars(
+      microReel = microDollars(
         modeleUtilise,
         (data.usage.input_tokens || 0) + (data.usage.cache_read_input_tokens || 0),
         data.usage.output_tokens || 0
@@ -564,6 +580,7 @@ exports.handler = async (event) => {
     // Pour suivre l'économie : quel chemin a servi.
     const source = estIdentification ? (cheminRapide ? "bioclip" : bio ? "claude+bioclip" : "claude") : undefined;
     if (source) console.log("identification :", source, bio ? "p=" + bio.top[0].p : "");
+    await noterDepense(mode, source || mode, modeleUtilise, microReel);
 
     return { statusCode: 200, headers: enTetes, body: JSON.stringify({ ok: true, mode, resultat, source, budget: etatBudget }) };
   } catch (e) {
