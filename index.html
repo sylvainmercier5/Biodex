@@ -7401,7 +7401,31 @@ const RAISONS_VALIDATION = {
   sans_espece: "❓ Sans espèce",
   pas_espece: "🔼 Pas jusqu'à l'espèce",
   confiance_faible: "📉 Confiance faible",
+  goupil_desaccord: "🦊 Goupil pense autrement",
 };
+// v2.28 — Second avis du relecteur Goupil (son propre passage BioCLIP, jamais une décision).
+const VERDICTS_GOUPIL = {
+  concordant: { ico: "👍", texte: "d'accord avec l'identification", couleur: "#8FB573" },
+  voisine: { ico: "🤏", texte: "espèce voisine possible (même genre ou famille)", couleur: "#C9A24B" },
+  desaccord_famille: { ico: "⚠️", texte: "pense à une autre famille", couleur: "#D98A4E" },
+  desaccord_ordre: { ico: "⚠️", texte: "pense à un tout autre groupe", couleur: "#D98A4E" },
+  pas_sur: { ico: "🤷", texte: "pas assez sûr pour trancher", couleur: "#9A9A8A" },
+  hors_sujet: { ico: "🌿", texte: "voit surtout autre chose qu'un arthropode", couleur: "#9A9A8A" },
+  introuvable: { ico: "📖", texte: "nom absent de ses listes, pas de comparaison", couleur: "#9A9A8A" },
+};
+function AvisGoupil({ a }) {
+  if (!a || !a.verdict) return null;
+  const v = VERDICTS_GOUPIL[a.verdict] || { ico: "🦊", texte: a.verdict, couleur: "#9A9A8A" };
+  const propose = a.propose_sci && a.verdict !== "concordant";
+  return (
+    <div style={{ marginTop: 8, padding: "7px 10px", borderRadius: 9, background: C.fond, border: `1px solid ${v.couleur}55`, fontFamily: sans, fontSize: 12, lineHeight: 1.45, color: C.papierClair }}>
+      <b style={{ color: v.couleur }}>🦊 Goupil {v.ico}</b> {v.texte}
+      {propose && <> : <i style={{ color: C.papier }}>{a.propose_sci}</i>{a.propose_fr ? " · " + a.propose_fr : ""}{a.propose_famille && a.rang !== "famille" ? " (" + a.propose_famille + ")" : ""}</>}
+      {a.probabilite != null && <span style={{ color: C.papierSombre }}> · {Math.round(a.probabilite * 100)} %</span>}
+      {a.modele && <span style={{ color: C.papierSombre }}> · {a.modele}</span>}
+    </div>
+  );
+}
 // Après une validation, les chiffres qui en dépendent doivent être relus.
 function invaliderCacheValidation() {
   ["rpc:admin_qualite", "rpc:admin_alertes", "rpc:admin_communaute", "modo:posts"].forEach((k) => { delete _cacheAdmin[k]; });
@@ -7498,6 +7522,7 @@ function CarteValidation({ p, mode, onTraitee, dire }) {
             ))}
           </div>
         )}
+        <AvisGoupil a={p.avis_goupil} />
         <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, marginTop: 8, lineHeight: 1.45 }}>
           {p.auteur || "?"} · {new Date(p.date_obs || p.created_at).toLocaleDateString("fr-FR")}{p.lieu ? " · " + p.lieu : ""}
           {p.nb_commentaires > 0 ? " · 💬 " + p.nb_commentaires : ""}{p.precision === "sensible" ? " · 🛡️ floutée" : ""}
@@ -7538,9 +7563,10 @@ function AdminValidation({ dire }) {
   };
   return (
     <div style={{ display: "grid", gap: 10 }}>
-      <Segments petit valeur={mode} onChange={setMode} options={[["prioritaires", "À revoir"], ["non_verifies", "Toutes"], ["traites", "Traitées"]]} />
+      <Segments petit valeur={mode} onChange={setMode} options={[["prioritaires", "À revoir"], ["goupil_accord", "🦊 OK"], ["non_verifies", "Toutes"], ["traites", "Traitées"]]} />
       <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, lineHeight: 1.5 }}>
-        {mode === "prioritaires" ? "Les trouvailles non vérifiées avec un doute, sans espèce, pas jusqu'à l'espèce ou à confiance faible. Les doutes d'abord."
+        {mode === "prioritaires" ? "Les trouvailles non vérifiées avec un doute, un désaccord de Goupil, sans espèce, pas jusqu'à l'espèce ou à confiance faible. Les doutes d'abord, puis les désaccords de Goupil."
+          : mode === "goupil_accord" ? "Les trouvailles non vérifiées sur lesquelles Goupil, avec son propre passage BioCLIP, est d'accord : un coup d'œil sur la photo suffit souvent. Goupil ne valide jamais seul."
           : mode === "traites" ? "Les dernières trouvailles validées, corrigées, douteuses ou rejetées."
           : "Toutes les trouvailles pas encore vérifiées, des plus récentes aux plus anciennes."}
         {" "}Une trouvaille <b style={{ color: C.papier }}>rejetée</b> reste sur le mur mais ne part jamais dans un export pour la science.
