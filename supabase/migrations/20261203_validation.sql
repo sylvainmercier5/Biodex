@@ -268,3 +268,6 @@ end;
 $$;
 revoke all on function public.admin_alertes() from public, anon;
 grant execute on function public.admin_alertes() to authenticated;
+
+-- exiger_admin() ne sert qu'à l'intérieur des fonctions admin.
+revoke execute on function public.exiger_admin() from authenticated;
