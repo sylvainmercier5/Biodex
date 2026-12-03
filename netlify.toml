@@ -8,6 +8,16 @@
 [functions]
   node_bundler = "esbuild"
 
+
+# v2.22 — Fonctions planifiées (heures en UTC).
+# Surveillance des services toutes les 10 minutes (page etat.html, alertes push aux admins).
+[functions."surveiller"]
+  schedule = "*/10 * * * *"
+
+# Sauvegarde de la base chaque nuit, 2 h 30 UTC (3 h 30 à Paris en hiver).
+[functions."sauvegarde-nuit"]
+  schedule = "30 2 * * *"
+
 # Le site publie tout le dépôt : on cache ce qui n'est pas l'appli
 # (SQL, outils de test, service BioCLIP et son guide d'installation).
 [[redirects]]

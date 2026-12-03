@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioDex · État des services</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { --fond:#0F130C; --panneau:#1C2318; --bordure:#3A4531; --ambre:#E4C878; --papier:#EDE6D2; --sombre:#A8A48F; --ok:#94A97B; --ko:#C06A42; --attente:#C9A24B; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fond); color: var(--papier); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 28px 16px 40px; }
+  h1 { font: 600 22px/1.2 Georgia, serif; margin: 0 0 4px; }
+  .sous { color: var(--sombre); font-size: 13.5px; margin-bottom: 20px; }
+  .bilan { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--bordure); background: var(--panneau); margin-bottom: 16px; font-weight: 600; display: flex; gap: 10px; align-items: center; }
+  .pastille { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .ok { background: var(--ok); } .ko { background: var(--ko); } .attente { background: var(--attente); }
+  .service { display: flex; gap: 12px; align-items: flex-start; padding: 13px 16px; border-bottom: 1px solid var(--bordure); }
+  .service:last-child { border-bottom: 0; }
+  .liste { border-radius: 12px; border: 1px solid var(--bordure); background: var(--panneau); }
+  .service .pastille { margin-top: 6px; }
+  .nom { font-weight: 600; }
+  .role { color: var(--sombre); font-size: 13px; }
+  .detail { font-size: 13px; color: var(--papier); opacity: .85; margin-top: 2px; word-break: break-word; }
+  .note { color: var(--sombre); font-size: 12.5px; margin-top: 18px; }
+  a { color: var(--ambre); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🩺 État des services</h1>
+  <div class="sous">BioDex vérifie ses services toutes les 10 minutes.</div>
+  <div class="bilan" id="bilan"><span class="pastille attente"></span><span>Chargement…</span></div>
+  <div class="liste" id="liste"></div>
+  <p class="note">
+    Si BioCLIP est en panne, l'identification continue avec Claude seul : un peu plus lente et plus coûteuse, mais elle marche.
+    Si la base est en panne, ta collection reste sur ton téléphone et se sauvegardera en ligne au retour.<br><br>
+    <a href="./">← Retour à BioDex</a>
+  </p>
+</main>
+<script>
+(function () {
+  var SERVICES = [
+    ["claude", "Identification (Claude)", "L'IA qui reconnaît les bestioles sur les photos"],
+    ["bioclip", "BioCLIP", "Le modèle spécialisé, sur l'ordinateur de Sylvain : plus rapide et gratuit"],
+    ["base", "Base de données", "Mur, comptes et sauvegarde en ligne (Supabase, Francfort)"],
+    ["budget", "Enveloppe du mois", "Le budget mensuel des identifications"]
+  ];
+  function esc(t) { return String(t == null ? "" : t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function quand(iso) {
+    var m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (m < 1) return "à l'instant";
+    if (m < 60) return "il y a " + m + " min";
+    var h = Math.round(m / 60);
+    if (h < 48) return "il y a " + h + " h";
+    return "il y a " + Math.round(h / 24) + " jours";
+  }
+  function bilan(classe, texte) {
+    document.getElementById("bilan").innerHTML = '<span class="pastille ' + classe + '"></span><span>' + esc(texte) + "</span>";
+  }
+  fetch("/.netlify/functions/config").then(function (r) { return r.json(); }).then(function (c) {
+    if (!c.supabaseUrl || !c.supabaseKey) throw new Error("config");
+    return fetch(c.supabaseUrl.replace(/\/$/, "") + "/rest/v1/etat_services?select=*", { headers: { apikey: c.supabaseKey }, cache: "no-store" });
+  }).then(function (r) { if (!r.ok) throw new Error("base " + r.status); return r.json(); }).then(function (lignes) {
+    var parNom = {}; lignes.forEach(function (l) { parNom[l.service] = l; });
+    var html = "", pannes = 0, vieux = false;
+    SERVICES.forEach(function (s) {
+      var l = parNom[s[0]];
+      var classe = !l ? "attente" : l.ok ? "ok" : "ko";
+      if (l && !l.ok) pannes++;
+      if (l && Date.now() - new Date(l.verifie).getTime() > 30 * 60000) vieux = true;
+      var etat = !l ? "Pas encore vérifié" : l.ok ? "Fonctionne" : "Souci " + quand(l.depuis).replace("il y a ", "depuis ").replace("à l'instant", "à l'instant");
+      html += '<div class="service"><span class="pastille ' + classe + '"></span><div><div class="nom">' + esc(s[1]) + " · " + esc(etat) + '</div><div class="role">' + esc(s[2]) + "</div>" +
+        (l ? '<div class="detail">' + esc(l.detail || "") + " · vérifié " + esc(quand(l.verifie)) + "</div>" : "") + "</div></div>";
+    });
+    document.getElementById("liste").innerHTML = html;
+    if (vieux) bilan("attente", "La surveillance n'a pas tourné depuis plus de 30 minutes : ces informations sont peut-être anciennes.");
+    else if (pannes) bilan("ko", pannes === 1 ? "Un service a un souci." : pannes + " services ont un souci.");
+    else if (lignes.length) bilan("ok", "Tout fonctionne.");
+    else bilan("attente", "Pas encore de vérification : reviens dans 10 minutes.");
+  }).catch(function (e) {
+    bilan("ko", "Impossible de lire l'état des services (" + e.message + "). La base de données est peut-être injoignable.");
+  });
+})();
+</script>
+</body>
+</html>

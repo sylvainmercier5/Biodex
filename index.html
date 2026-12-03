@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.21";
+const VERSION = "v2.22";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -1478,6 +1478,20 @@ let _modelePromise = null;
 
 
 // ---------- Identification "cloud" précise (via la fonction serveur + Claude) ----------
+// v2.22 — Le jeton de l'identité Supabase accompagne chaque demande : le serveur
+// compte les identifications par personne et par jour (enveloppe commune).
+async function enTetesIdentifier() {
+  const h = { "Content-Type": "application/json" };
+  try {
+    const sb = clientSupabase();
+    if (sb) {
+      const { data } = await sb.auth.getSession();
+      const jeton = data && data.session ? data.session.access_token : "";
+      if (jeton) h.Authorization = "Bearer " + jeton;
+    }
+  } catch {}
+  return h;
+}
 // Découpe éventuellement la zone ciblée, encode en base64, appelle /.netlify/functions/identifier.
 function blobVersCanvasBase64(blob, zone, dimMax, qualite) {
   return new Promise((resolve, reject) => {
@@ -1528,7 +1542,7 @@ async function identifierCloud(blob, zone, contexte, blobsSupp) {
     : { mode: "identification", image, media_type: "image/jpeg", contexte };
   const r = await fetch("/.netlify/functions/identifier", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await enTetesIdentifier(),
     body: JSON.stringify(corps),
   });
   const j = await r.json().catch(() => ({}));
@@ -1540,7 +1554,7 @@ async function tourAffinage(blob, zone, contexte, historique) {
   const image = await blobVersCanvasBase64(blob, zone);
   const r = await fetch("/.netlify/functions/identifier", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await enTetesIdentifier(),
     body: JSON.stringify({ mode: "affinage", image, media_type: "image/jpeg", contexte, historique }),
   });
   const j = await r.json().catch(() => ({}));
@@ -1551,7 +1565,7 @@ async function tourAffinage(blob, zone, contexte, historique) {
 async function genererFiche(nom, nomSci) {
   const r = await fetch("/.netlify/functions/identifier", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await enTetesIdentifier(),
     body: JSON.stringify({ mode: "fiche", nom, nomSci }),
   });
   const j = await r.json().catch(() => ({}));
@@ -1573,7 +1587,7 @@ async function genererCarte(nom, nomSci, photoBlob) {
   }
   const r = await fetch("/.netlify/functions/identifier", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await enTetesIdentifier(),
     body: JSON.stringify(image ? { mode: "carte", nom, nomSci, image, media_type: "image/jpeg" } : { mode: "carte", nom, nomSci }),
   });
   const j = await r.json().catch(() => ({}));
@@ -2760,6 +2774,11 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.22", date: "2026-12", items: [
+    "🩺 Page d'état des services (lucanus.netlify.app/etat.html) : on voit d'un coup d'œil si l'identification, BioCLIP et la base répondent.",
+    "⚖️ Chaque personne a droit à 40 identifications par jour, pour que l'enveloppe commune dure tout le mois.",
+    "💾 La base est sauvegardée chaque nuit, en deux endroits.",
+  ] },
   { v: "2.21", date: "2026-12", items: [
     "🔐 Tes données, tes droits (menu › Confidentialité) : télécharge tout ce que BioDex garde de toi, ou supprime ton compte en un geste.",
     "🛡️ Espèces protégées (Rosalie des Alpes, Grand capricorne, Damier de la succise…) : leur position est toujours floutée à ~10 km sur le mur, pour les mettre à l'abri des collectionneurs.",
@@ -5594,7 +5613,8 @@ function Confidentialite({ onFermer }) {
         <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, lineHeight: 1.6 }}>
           <b style={{ color: C.papier }}>Responsable du traitement :</b> Sylvain Mercier<br />
           {EMAIL_CONTACT ? <span><b style={{ color: C.papier }}>Contact :</b> <a href={"mailto:" + EMAIL_CONTACT} style={{ color: C.ambreClair, textDecoration: "underline" }}>{EMAIL_CONTACT}</a><br /></span> : null}
-          BioDex est un projet personnel, sans but lucratif. Les dons servent à couvrir les frais (notamment le coût des identifications).
+          BioDex est un projet personnel, sans but lucratif. Les dons servent à couvrir les frais (notamment le coût des identifications).<br />
+          <a href="./etat.html" style={{ color: C.ambreClair, textDecoration: "underline" }}>État des services</a> : identification, BioCLIP, base de données.
         </div>
       </div>
     </div>

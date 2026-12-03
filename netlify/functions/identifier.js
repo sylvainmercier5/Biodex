@@ -157,6 +157,32 @@ async function ajusterBudget(delta) {
   catch (e) { console.error("budget: ajustement impossible", String(e)); }
 }
 
+// ── LIMITE QUOTIDIENNE PAR PERSONNE (v2.22) ──────────────────────────────
+// Le budget mensuel est commun : sans limite individuelle, une seule personne
+// (ou un téléphone en boucle) pouvait vider l'enveloppe de tout le monde.
+// L'appli envoie le jeton de son identité Supabase ; la base compte, par jour
+// (heure de Paris), les identifications de CETTE identité. Les admins ne sont pas limités.
+// Sans jeton (ancienne version de l'appli encore en cache), seule la limite par IP joue.
+const LIMITE_JOUR = Math.max(1, Number(process.env.BIODEX_LIMITE_JOUR || 40));
+const SB_PUBLIQUE = process.env.SUPABASE_KEY || "";
+
+async function compterIdentification(jeton) {
+  if (!SB_URL || !SB_PUBLIQUE || !jeton) return { autorise: true, sans: "jeton" };
+  try {
+    const r = await fetch(SB_URL.replace(/\/$/, "") + "/rest/v1/rpc/compter_identification", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SB_PUBLIQUE, Authorization: "Bearer " + jeton },
+      body: JSON.stringify({ p_max: LIMITE_JOUR }),
+    });
+    if (!r.ok) { console.error("limite: réponse", r.status); return { autorise: true, sans: "erreur" }; }
+    return await r.json();
+  } catch (e) {
+    // Comme pour le budget : un compteur en panne ne doit pas couper l'appli.
+    console.error("limite: compteur injoignable", String(e).slice(0, 120));
+    return { autorise: true, sans: "erreur" };
+  }
+}
+
 // Garde-fou léger (anti-accident, pas anti-attaque déterminée) : limite par IP.
 // Stockage en mémoire de l'instance ; se réinitialise quand la fonction "dort". Suffisant pour un cercle privé.
 const FENETRE_MS = 60 * 60 * 1000; // 1 heure
@@ -216,6 +242,20 @@ exports.handler = async (event) => {
   catch { return { statusCode: 400, headers: enTetes, body: JSON.stringify({ erreur: "Requête illisible." }) }; }
 
   const mode = corps.mode || "identification";
+
+  // Limite quotidienne : seules les demandes d'identification (photo, affinage) comptent ;
+  // fiches et cartes suivent une identification déjà faite.
+  if (mode !== "fiche" && mode !== "carte") {
+    const auth = (event.headers && (event.headers.authorization || event.headers.Authorization)) || "";
+    const jeton = /^Bearer\s+\S{20,4000}$/i.test(auth) ? auth.replace(/^Bearer\s+/i, "") : "";
+    const quota = await compterIdentification(jeton);
+    if (quota && quota.autorise === false && quota.raison === "limite") {
+      return { statusCode: 429, headers: enTetes, body: JSON.stringify({
+        erreur: `Tu as fait ${quota.max} identifications aujourd'hui : c'est le maximum par jour, pour que l'enveloppe commune dure tout le mois. Ça repart demain ! Tes photos restent dans ta collection en attendant.`,
+        limite_jour: true,
+      }) };
+    }
+  }
 
   // Contexte fourni par l'observateur (aide l'identification)
   const ctx = [];

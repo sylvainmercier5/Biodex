@@ -3,7 +3,7 @@
 // Appelée par les déclencheurs de la base (pg_net) avec seulement { table, id }.
 // Elle relit la ligne elle-même avec la clé de service, décide QUI prévenir, puis
 // envoie le Web Push. Personne ne peut lui faire envoyer un texte arbitraire :
-//   • elle n'accepte que 5 tables connues ;
+//   • elle n'accepte que 6 tables connues (incidents : v2.22) ;
 //   • elle ignore les lignes de plus de 15 minutes ;
 //   • chaque événement n'est envoyé qu'une fois (table push_journal).
 // Secret attendu : VAPID_PRIVATE (posé par Sylvain dans Supabase → Edge Functions → Secrets).
@@ -13,7 +13,7 @@ import webpush from "npm:web-push@3.6.7";
 const VAPID_PUBLIC = "BMO7pu6kxglWutu_13ii2vlNmbU75RvjlVTBEIKn0n37X4eMIJX_OQR0Hc3Mtpt9sXV9Pd5imfaJFhR2zwPLlHU";
 const VAPID_PRIVATE = Deno.env.get("VAPID_PRIVATE") ?? "";
 const SUJET = "https://lucanus.netlify.app";
-const TABLES = ["suggestions", "commentaires", "reactions_detail", "defis_historique", "posts"];
+const TABLES = ["suggestions", "commentaires", "reactions_detail", "defis_historique", "posts", "incidents"];
 const FRAICHEUR_MS = 15 * 60 * 1000;
 const EMOJIS: Record<string, string> = { feu: "🔥", amour: "😍", waouh: "🤯", oeil: "🔍" };
 
@@ -24,7 +24,7 @@ const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 const json = (o: unknown, status = 200) =>
   new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
 
-type Envoi = { dest: string | null; tous?: boolean; exclure?: string | null; pref: string; titre: string; corps: string; tag: string; url: string; photo?: string | null; grande?: boolean };
+type Envoi = { dest: string | null; dests?: string[]; tous?: boolean; exclure?: string | null; pref: string; titre: string; corps: string; tag: string; url: string; photo?: string | null; grande?: boolean };
 
 // v2.09 — Photo de la trouvaille dans la notification : seulement une adresse publique de notre stockage.
 const PREFIXE_PHOTOS = (Deno.env.get("SUPABASE_URL") ?? "") + "/storage/v1/object/public/";
@@ -77,6 +77,16 @@ async function construire(table: string, id: string): Promise<Envoi | null> {
     return { dest, pref: "defis", titre: `⚔️ ${court(d.defieur || "Quelqu'un", 30)} a défié ta ${court(d.carte_nom || "carte", 40)}`,
       corps: d.defieur_gagne ? "Elle a perdu ce combat… une revanche ?" : "Elle a tenu bon ! 🛡️", tag: "defi-" + d.id, url: "./?notif=1" };
   }
+  if (table === "incidents") {
+    // v2.22 — Panne ou retour d'un service (BioCLIP…) : seuls les admins sont prévenus.
+    const { data: i } = await sb.from("incidents").select("id, service, panne, texte, cree").eq("id", Number(id)).maybeSingle();
+    if (!i || !recent(i.cree)) return null;
+    const { data: ids } = await sb.rpc("admins_ids");
+    const dests = (Array.isArray(ids) ? ids : []).map((x: unknown) => (typeof x === "string" ? x : (x as Record<string, string>)?.admins_ids)).filter(Boolean);
+    if (!dests.length) return null;
+    return { dest: null, dests, pref: "incidents", titre: i.panne ? "🚨 BioDex : un service est en panne" : "✅ BioDex : service rétabli",
+      corps: court(i.texte, 140), tag: "incident-" + i.service, url: "./etat.html" };
+  }
   if (table === "posts") {
     const { data: p } = await sb.from("posts").select("id, owner_id, auteur, espece, photo_url, created_at").eq("id", Number(id)).maybeSingle();
     if (!p || !recent(p.created_at)) return null;
@@ -99,7 +109,7 @@ Deno.serve(async (req) => {
   if (!e) return json({ ok: true, envoyes: 0 });
 
   let q = sb.from("push_abonnements").select("id, owner_id, endpoint, p256dh, auth, prefs");
-  q = e.tous ? q.eq("prefs->>mur", "true") : q.eq("owner_id", e.dest!);
+  q = e.tous ? q.eq("prefs->>mur", "true") : e.dests ? q.in("owner_id", e.dests) : q.eq("owner_id", e.dest!);
   const { data: abos } = await q.limit(500);
   webpush.setVapidDetails(SUJET, VAPID_PUBLIC, VAPID_PRIVATE);
   const charge = JSON.stringify({ titre: e.titre, corps: e.corps, tag: e.tag, url: e.url, photo: e.photo ?? undefined, grande: e.grande || undefined });
