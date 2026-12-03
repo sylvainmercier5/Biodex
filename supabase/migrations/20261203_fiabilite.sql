@@ -162,3 +162,21 @@ begin
   end if;
   return jsonb_build_object('ok', true);
 end; $$;
+
+-- ---------- v2.23 (correctif) : signatures de navigateur comparées sans numéros de version ----------
+create or replace function public.push_enregistrer(p_endpoint text, p_p256dh text, p_auth text, p_prefs jsonb, p_appareil text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare moi uuid := auth.uid();
+begin
+  if moi is null then return jsonb_build_object('ok', false, 'raison', 'identite'); end if;
+  if p_endpoint is null or p_endpoint not like 'https://%' then return jsonb_build_object('ok', false, 'raison', 'endpoint'); end if;
+  insert into public.push_abonnements (owner_id, endpoint, p256dh, auth, prefs, appareil)
+  values (moi, p_endpoint, p_p256dh, p_auth, coalesce(p_prefs, '{"suggestions": true, "commentaires": true, "reactions": true, "defis": true, "mur": false}'::jsonb), left(p_appareil, 200))
+  on conflict (endpoint) do update set owner_id = excluded.owner_id, p256dh = excluded.p256dh, auth = excluded.auth, prefs = excluded.prefs, appareil = excluded.appareil;
+  if p_appareil is not null and length(p_appareil) > 20 then
+    delete from public.push_abonnements
+    where owner_id = moi and endpoint <> p_endpoint and appareil is not null
+      and regexp_replace(appareil, '[0-9][0-9.]*', '#', 'g') = regexp_replace(left(p_appareil, 200), '[0-9][0-9.]*', '#', 'g');
+  end if;
+  return jsonb_build_object('ok', true);
+end; $$;
