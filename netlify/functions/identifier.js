@@ -202,7 +202,9 @@ function limiteAtteinte(ip) {
 // du web pouvait faire tourner l'IA sur TON budget depuis le navigateur de
 // ses visiteurs. Variable Netlify BIODEX_ORIGINES, séparées par des virgules.
 const ORIGINES = (process.env.BIODEX_ORIGINES || "https://lucanus.netlify.app")
-  .split(",").map((o) => o.trim()).filter(Boolean);
+  .split(",").map((o) => o.trim()).filter(Boolean)
+  // v2.23 — Nouvelle adresse de BioDex, toujours acceptée en plus de la liste.
+  .concat(["https://biodex.larenardiere87.com"]);
 
 exports.handler = async (event) => {
   const origine = (event.headers && (event.headers.origin || event.headers.Origin)) || "";

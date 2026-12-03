@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioDex · Affiche</title>
+<link rel="icon" href="icon-192.png">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+  @page { size: A4 portrait; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #E9E4D4; color: #2A2417; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .outils { max-width: 210mm; margin: 14px auto; padding: 0 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 14px; }
+  .outils button { padding: 9px 16px; border-radius: 9px; border: 1px solid #8A6E2E; background: #8A6E2E; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .feuille { width: min(210mm, 100%); aspect-ratio: 210 / 297; margin: 0 auto 24px; background: #FBF8EF; border-radius: 4px; box-shadow: 0 4px 18px rgba(0,0,0,.18);
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 7% 8% 6%; text-align: center; overflow: hidden; }
+  .titre { font: 700 clamp(34px, 9vw, 74px)/1 Georgia, serif; letter-spacing: .5px; color: #2A2417; }
+  .logo { width: 22%; max-width: 120px; border-radius: 22%; }
+  .accroche { font: 600 clamp(17px, 3.6vw, 27px)/1.3 Georgia, serif; color: #4E6B3A; margin-top: 2%; }
+  #qr { width: 52%; max-width: 300px; aspect-ratio: 1; background: #fff; padding: 2.5%; border-radius: 10px; border: 3px solid #2A2417; }
+  #qr svg { width: 100%; height: 100%; display: block; }
+  .vise { font-size: clamp(14px, 2.8vw, 20px); font-weight: 600; }
+  .adresse { font: 600 clamp(13px, 2.6vw, 19px)/1.2 ui-monospace, Consolas, monospace; color: #8A6E2E; margin-top: 4px; word-break: break-all; }
+  .gestes { display: flex; justify-content: center; gap: 6%; width: 100%; font-size: clamp(12px, 2.4vw, 17px); }
+  .gestes div { flex: 1; max-width: 25%; } .gestes span { display: block; font-size: 1.9em; }
+  .pied { font-size: clamp(10px, 1.9vw, 13.5px); color: #5C5440; }
+  @media print { body { background: #fff; } .outils { display: none; } .feuille { box-shadow: none; width: 100%; height: 100%; aspect-ratio: auto; margin: 0; border-radius: 0; } }
+</style>
+</head>
+<body>
+<div class="outils">
+  <button onclick="window.print()">🖨️ Imprimer (A4)</button>
+  <span id="note"></span>
+</div>
+<div class="feuille">
+  <div>
+    <img class="logo" src="icon-512.png" alt="">
+    <div class="titre">BioDex</div>
+    <div class="accroche">Photographie les petites bêtes,<br>découvre leur nom, collectionne-les !</div>
+  </div>
+  <div style="width:100%; display:flex; flex-direction:column; align-items:center">
+    <div id="qr" aria-label="QR code vers BioDex"></div>
+    <div class="vise">📱 Vise ce code avec l'appareil photo</div>
+    <div class="adresse" id="adresse"></div>
+  </div>
+  <div class="gestes">
+    <div><span>📷</span>Photographier</div>
+    <div><span>🔎</span>Identifier</div>
+    <div><span>🃏</span>Collectionner</div>
+    <div><span>🌍</span>Partager</div>
+  </div>
+  <div class="pied">Gratuit · sans publicité · sans compte à créer · Android et iPhone<br>On regarde, on photographie, on ne capture pas 🐞</div>
+</div>
+<script>
+(function () {
+  // Adresse visée : ?url=… si fournie, sinon l'adresse d'où l'affiche est ouverte.
+  // Ouverte depuis biodex.larenardiere87.com, l'affiche pointe donc vers la nouvelle adresse.
+  var p = new URLSearchParams(location.search).get("url");
+  var cible = (p && /^https:\/\/[\w.-]+(\/.*)?$/.test(p)) ? p : location.origin + "/";
+  document.getElementById("adresse").textContent = cible.replace(/^https:\/\//, "").replace(/\/$/, "");
+  try {
+    var qr = qrcode(0, "M");
+    qr.addData(cible);
+    qr.make();
+    document.getElementById("qr").innerHTML = qr.createSvgTag({ cellSize: 8, margin: 0, scalable: true });
+  } catch (e) {
+    document.getElementById("qr").textContent = "QR code indisponible : vérifie la connexion puis recharge la page.";
+  }
+  if (location.hostname === "lucanus.netlify.app")
+    document.getElementById("note").textContent = "Astuce : ouvre cette affiche depuis biodex.larenardiere87.com quand la nouvelle adresse sera active.";
+})();
+</script>
+</body>
+</html>

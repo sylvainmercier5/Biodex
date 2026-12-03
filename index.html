@@ -809,7 +809,11 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.22";
+const VERSION = "v2.23";
+// v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
+// tant que tout le monde n'a pas déménagé.
+const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
+const ANCIENNE_ADRESSE = typeof location !== "undefined" && location.hostname === "lucanus.netlify.app";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -2774,6 +2778,10 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.23", date: "2026-12", items: [
+    "📦 BioDex va changer d'adresse : biodex.larenardiere87.com. Pour emporter ta collection, protège ton compte avec ton e-mail (menu › Protéger mon compte).",
+    "🌿 Nouvelles pages pour faire découvrir BioDex : présentation, guide pour animer une sortie, affiche avec QR code.",
+  ] },
   { v: "2.22", date: "2026-12", items: [
     "🩺 Page d'état des services (lucanus.netlify.app/etat.html) : on voit d'un coup d'œil si l'identification, BioCLIP et la base répondent.",
     "⚖️ Chaque personne a droit à 40 identifications par jour, pour que l'enveloppe commune dure tout le mois.",
@@ -5614,7 +5622,8 @@ function Confidentialite({ onFermer }) {
           <b style={{ color: C.papier }}>Responsable du traitement :</b> Sylvain Mercier<br />
           {EMAIL_CONTACT ? <span><b style={{ color: C.papier }}>Contact :</b> <a href={"mailto:" + EMAIL_CONTACT} style={{ color: C.ambreClair, textDecoration: "underline" }}>{EMAIL_CONTACT}</a><br /></span> : null}
           BioDex est un projet personnel, sans but lucratif. Les dons servent à couvrir les frais (notamment le coût des identifications).<br />
-          <a href="./etat.html" style={{ color: C.ambreClair, textDecoration: "underline" }}>État des services</a> : identification, BioCLIP, base de données.
+          <a href="./etat.html" style={{ color: C.ambreClair, textDecoration: "underline" }}>État des services</a> : identification, BioCLIP, base de données.<br />
+          Faire découvrir BioDex : <a href="./decouvrir.html" style={{ color: C.ambreClair, textDecoration: "underline" }}>présentation</a>, <a href="./guide-animateur.html" style={{ color: C.ambreClair, textDecoration: "underline" }}>guide de l'animateur</a>, <a href="./affiche.html" style={{ color: C.ambreClair, textDecoration: "underline" }}>affiche QR code</a>.
         </div>
       </div>
     </div>
@@ -17111,6 +17120,12 @@ function BioDex() {
   const [montrerPresentation, setMontrerPresentation] = useState(() => { try { return !localStorage.getItem("biodex_presentation_vue"); } catch { return false; } });
   const [profilVu, setProfilVu] = useState(null); // prénom du membre dont on regarde le profil
   const [inviteProfil, setInviteProfil] = useState(false);
+  // v2.23 — Déménagement vers biodex.larenardiere87.com : la collection locale est liée à
+  // l'adresse du site. Seul un compte protégé par e-mail la retrouve à la nouvelle adresse
+  // (sauvegarde en ligne v2.20). On le rappelle aux identités anonymes, tous les 3 jours.
+  const [rappelDemenagementCache, setRappelDemenagementCache] = useState(() => {
+    try { return Date.now() - Number(localStorage.getItem("biodex_demenagement_vu") || 0) < 3 * 864e5; } catch { return false; }
+  });
   useEffect(() => {
     let vivant = true;
     (async () => {
@@ -17750,6 +17765,21 @@ function BioDex() {
               Plus tard
             </button>
             <Bouton variante="primaire" onClick={lancerInstallation}>Installer</Bouton>
+          </div>
+        </div>
+      )}
+
+      {MUR_ACTIF && ANCIENNE_ADRESSE && !utilisateur && !rappelDemenagementCache && observations.length > 0 && !majDispo && (vue === "accueil") && (
+        <div style={{ maxWidth: 560, margin: "0 auto", padding: "10px 16px 0" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 11, padding: "12px 14px", borderRadius: 10, background: "linear-gradient(135deg, #1F2A1A, #182014)", border: "1px solid #5E7A45", boxShadow: "0 2px 8px rgba(0,0,0,.3)" }}>
+            <span style={{ fontSize: 22, flexShrink: 0 }}>📦</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 700, color: C.ambreClair, lineHeight: 1.35 }}>BioDex va changer d'adresse</div>
+              <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2, lineHeight: 1.4 }}>Protège ton compte avec ton e-mail pour emporter tes {observations.length} observation{observations.length > 1 ? "s" : ""}.</div>
+            </div>
+            <button onClick={() => { try { localStorage.setItem("biodex_demenagement_vu", String(Date.now())); } catch {} setRappelDemenagementCache(true); }}
+              aria-label="Plus tard" style={{ background: "none", border: "none", color: C.papierSombre, fontSize: 18, cursor: "pointer", padding: "6px 4px", flexShrink: 0, lineHeight: 1 }}>×</button>
+            <Bouton variante="primaire" onClick={() => setVue("connexion")}>Protéger</Bouton>
           </div>
         </div>
       )}

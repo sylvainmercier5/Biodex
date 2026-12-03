@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioDex · Découvrir</title>
+<meta name="description" content="BioDex, l'appli gratuite pour photographier, identifier et collectionner les insectes près de chez soi, seul, en famille ou avec une association.">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { --fond:#0F130C; --panneau:#1C2318; --bordure:#3A4531; --ambre:#E4C878; --ambreF:#C9A24B; --papier:#EDE6D2; --sombre:#A8A48F; --lichen:#94A97B; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fond); color: var(--papier); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 0 16px 48px; }
+  header { text-align: center; padding: 44px 0 28px; }
+  header img { width: 84px; height: 84px; border-radius: 20px; }
+  h1 { font: 600 clamp(30px, 7vw, 44px)/1.1 Georgia, "Times New Roman", serif; margin: 14px 0 10px; }
+  h2 { font: 600 24px/1.25 Georgia, serif; margin: 40px 0 12px; color: var(--ambre); }
+  .accroche { font-size: 18px; color: var(--papier); max-width: 560px; margin: 0 auto; }
+  .bouton { display: inline-block; margin-top: 22px; padding: 13px 24px; border-radius: 12px; background: var(--ambreF); color: #1A160C; font-weight: 700; text-decoration: none; }
+  .petit { color: var(--sombre); font-size: 14px; }
+  .gestes { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .carte { background: var(--panneau); border: 1px solid var(--bordure); border-radius: 12px; padding: 16px; }
+  .carte .num { font-size: 26px; }
+  .carte b { display: block; margin: 4px 0 2px; }
+  .carte span { color: var(--sombre); font-size: 14.5px; }
+  ul { padding-left: 20px; } li { margin: 6px 0; }
+  .chiffres { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 26px; }
+  .chiffre { min-width: 130px; text-align: center; padding: 12px; border-radius: 12px; border: 1px solid var(--bordure); }
+  .chiffre b { display: block; font: 600 26px Georgia, serif; color: var(--ambre); }
+  .chiffre span { font-size: 13px; color: var(--sombre); }
+  .encadre { background: var(--panneau); border-left: 4px solid var(--lichen); border-radius: 8px; padding: 14px 16px; }
+  a { color: var(--ambre); }
+  footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--bordure); color: var(--sombre); font-size: 13.5px; text-align: center; }
+  @media print { body { background: #fff; color: #222; } .carte, .chiffre, .encadre { background: #fff; border-color: #bbb; } h2, .chiffre b { color: #6B5A2E; } .bouton { display: none; } .carte span, .petit, footer { color: #555; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon-192.png" alt="">
+    <h1>BioDex</h1>
+    <p class="accroche">L'appli gratuite pour photographier, identifier et collectionner les insectes près de chez soi. Seul, en famille, ou avec une association.</p>
+    <a class="bouton" href="./">Ouvrir BioDex</a>
+    <p class="petit">Dans le navigateur du téléphone, sur Android comme sur iPhone. Pas de store, pas de publicité, pas de compte à créer pour commencer.</p>
+    <div class="chiffres">
+      <div class="chiffre"><b>~400</b><span>trouvailles partagées</span></div>
+      <div class="chiffre"><b>~300</b><span>espèces différentes</span></div>
+      <div class="chiffre"><b>0 €</b><span>pour les utilisateurs</span></div>
+    </div>
+  </header>
+
+  <h2>Pourquoi BioDex ?</h2>
+  <p>Les insectes disparaissent, souvent sans que personne ne les ait vraiment regardés. BioDex veut <b>faire sortir des gens pour regarder les petites bêtes qu'on croise sans les voir</b>, et que ce qu'ils voient serve un jour à la connaissance de la nature.</p>
+  <p>Le plaisir de la collection attire ceux qui ne se disent pas naturalistes, enfants compris : on sort pour compléter son album, et on finit par apprendre les noms, les milieux, les saisons.</p>
+
+  <h2>Comment ça marche</h2>
+  <div class="gestes">
+    <div class="carte"><div class="num">📷</div><b>Photographier</b><span>La bestiole, sur le terrain. Le lieu et la date sont notés tout seuls.</span></div>
+    <div class="carte"><div class="num">🔎</div><b>Identifier</b><span>Une IA spécialisée propose l'espèce et son degré de confiance. On peut corriger.</span></div>
+    <div class="carte"><div class="num">🃏</div><b>Collectionner</b><span>Chaque espèce devient une carte illustrée, avec sa rareté et son milieu.</span></div>
+    <div class="carte"><div class="num">🌍</div><b>Partager</b><span>Le mur commun montre les trouvailles de chacun. On réagit, on commente, on doute.</span></div>
+  </div>
+
+  <h2>Pour une association</h2>
+  <p>BioDex ne demande ni argent ni matériel : des téléphones, une sortie nature et quelqu'un pour montrer l'appli.</p>
+  <ul>
+    <li>Un <a href="guide-animateur.html">guide pour animer une sortie</a> (à imprimer).</li>
+    <li>Une <a href="affiche.html">affiche avec QR code</a> pour que chacun installe l'appli en 10 secondes.</li>
+    <li>Les œufs, chenilles, chrysalides, galles et nids comptent aussi : la saison froide reste vivante.</li>
+  </ul>
+
+  <h2>Tes données</h2>
+  <div class="encadre">
+    Ta collection est sauvegardée automatiquement dans ton compte (hébergé dans l'Union européenne). Tu peux tout télécharger ou tout supprimer en un geste.
+    La position des espèces protégées est toujours floutée à ~10 km sur le mur. Détails : menu › Confidentialité, dans l'appli.
+  </div>
+
+  <h2>Limites, en toute honnêteté</h2>
+  <ul>
+    <li>L'IA se trompe parfois, surtout entre espèces proches : la discussion sur le mur est là pour ça.</li>
+    <li>BioDex se concentre sur les insectes et leurs proches (araignées, cloportes…). Pour les plantes ou les oiseaux, iNaturalist est plus adapté.</li>
+    <li>C'est un projet bénévole, porté par une seule personne.</li>
+  </ul>
+
+  <p style="text-align:center"><a class="bouton" href="./">Ouvrir BioDex</a></p>
+
+  <footer>
+    BioDex · projet personnel et bénévole de Sylvain Mercier · contact : <a href="mailto:biodex@outlook.fr">biodex@outlook.fr</a> ·
+    <a href="etat.html">état des services</a>
+  </footer>
+</main>
+</body>
+</html>
