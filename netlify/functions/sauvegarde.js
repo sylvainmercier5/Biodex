@@ -29,6 +29,7 @@ exports.handler = async (event) => {
     };
   } catch (e) {
     console.error("sauvegarde : échec", String(e).slice(0, 300));
-    return { statusCode: 500, body: "échec" };
+    // Le demandeur a prouvé qu'il détient le secret : on peut lui dire pourquoi.
+    return { statusCode: 500, body: "échec : " + String(e).slice(0, 300) };
   }
 };
