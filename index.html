@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.31";
+const VERSION = "v2.32";
 // v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
@@ -2823,6 +2823,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.32", date: "2026-12", items: [
+    "🛠️ Administration : la vérification des noms est plus claire (le nom publié et celui de Goupil face à face).",
+  ] },
   { v: "2.31", date: "2026-12", items: [
     "✏️ Sur le mur, les trouvailles renommées par le relecteur Goupil portent maintenant une pastille « Renommé par Goupil ».",
   ] },
@@ -7488,92 +7491,159 @@ function CorrectionEspece({ initial, onValider, onAnnuler, enCours }) {
   );
 }
 
+// v2.32 — Carte « À valider » refaite : les deux noms face à face, une question, des boutons qui disent ce qu'ils enregistrent.
+const RAISONS_SIMPLES = {
+  doute: (p) => (p.nb_doutes > 1 ? p.nb_doutes + " personnes doutent" : "quelqu'un doute") + " du nom",
+  sans_espece: () => "aucun nom",
+  pas_espece: () => "le nom ne va pas jusqu'à l'espèce",
+  confiance_faible: () => "l'IA hésitait à la publication",
+};
+const RELATIONS_GOUPIL = {
+  concordant: ["👍", "Même avis", "#8FB573"],
+  voisine: ["🤏", "Proches (même genre ou famille)", "#C9A24B"],
+  desaccord_famille: ["⚠️", "Pas d'accord : autre famille", "#D98A4E"],
+  desaccord_ordre: ["⚠️", "Pas d'accord : tout autre groupe", "#D98A4E"],
+};
+const memeSci = (x, y) => !!x && !!y && x.trim().toLowerCase() === y.trim().toLowerCase();
+const court = (s, n = 34) => { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+
+function NomCandidat({ qui, detail, nom, sci, affiche, couleur }) {
+  return (
+    <div style={{ padding: "8px 10px", borderRadius: 10, background: affiche ? "#232B1C" : C.fond, border: `1px solid ${affiche ? "#5E7A45" : C.bordure}` }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline", fontFamily: sans, fontSize: 11.5, color: couleur || C.papierSombre }}>
+        <span style={{ fontWeight: 700 }}>{qui}{detail ? <span style={{ fontWeight: 400, color: C.papierSombre }}> · {detail}</span> : null}</span>
+        {affiche && <span style={{ flexShrink: 0, fontSize: 10.5, fontWeight: 700, color: "#A9C78E" }}>affiché sur le mur</span>}
+      </div>
+      <div style={{ fontFamily: serif, fontSize: 16, fontWeight: 700, color: C.papier, lineHeight: 1.25, marginTop: 2 }}>{nom || "Sans nom"}</div>
+      {sci && sci !== nom && <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 13, color: C.ambre }}>{sci}</div>}
+    </div>
+  );
+}
+
 function CarteValidation({ p, mode, onTraitee, dire }) {
   const [corriger, setCorriger] = useState(false);
   const [enCours, setEnCours] = useState(false);
   const [grand, setGrand] = useState(false);
   const statut = STATUTS_VALIDATION[p.statut_validation] || STATUTS_VALIDATION.non_verifie;
-  const agir = async (st, espece, sci) => {
+  const renomme = p.renomme_par === "goupil";
+  const a = p.avis_goupil || null;
+  // Ce qu'a publié l'auteur (avant Goupil) et ce que propose Goupil.
+  const auteur = renomme ? { nom: p.nom_avant || p.nom_sci_avant, sci: p.nom_sci_avant } : { nom: nomPost(p, ""), sci: p.espece_sci };
+  const avisNom = a && a.propose_sci && RELATIONS_GOUPIL[a.verdict];
+  const goupil = renomme ? { nom: nomPost(p, ""), sci: p.espece_sci } : avisNom ? { nom: a.propose_fr || a.propose_sci, sci: a.propose_sci } : null;
+  const memeNom = !renomme && goupil && (memeSci(goupil.sci, auteur.sci) || a.verdict === "concordant");
+  const rel = a && RELATIONS_GOUPIL[a.verdict];
+  const relation = renomme
+    ? (a && a.verdict === "concordant" ? ["🔎", "Goupil a précisé le nom", "#C9A24B"] : rel || ["✏️", "Goupil a changé le nom", "#D98A4E"])
+    : rel;
+  const raisons = (p.raisons || []).filter((r) => RAISONS_SIMPLES[r]).map((r) => RAISONS_SIMPLES[r](p));
+
+  const agir = async (st, espece, sci, message) => {
     setEnCours(true);
     try {
       const r = await rpcAdmin("admin_valider", { p_id: p.id, p_statut: st, p_espece: espece || null, p_espece_sci: sci || null });
       if (!r || !r.ok) throw new Error((r && r.raison) || "refusé");
       invaliderCacheValidation();
-      dire("✓ " + (STATUTS_VALIDATION[st] || {}).ico + " " + nomPost(p, "Trouvaille") + " : " + (st === "non_verifie" ? "remise à vérifier" : (STATUTS_VALIDATION[st] || {}).libelle.toLowerCase()));
+      dire(message || ("✓ " + ((STATUTS_VALIDATION[st] || {}).ico + " " + nomPost(p, "Trouvaille") + " : " + (st === "non_verifie" ? "remise à vérifier" : (STATUTS_VALIDATION[st] || {}).libelle.toLowerCase()))));
       onTraitee(p.id);
     } catch (e) { dire("❌ " + ((e && e.message) || "Échec")); setEnCours(false); }
   };
-  const btn = (ico, libelle, st, couleur) => (
-    <button disabled={enCours} onClick={() => agir(st)} aria-label={libelle}
-      style={{ flex: 1, minWidth: 0, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "9px 4px", borderRadius: 10, cursor: "pointer", border: `1px solid ${couleur}`, background: "transparent", color: couleur, opacity: enCours ? 0.5 : 1 }}>
+  // L'auteur avait raison : on remet son nom, puis on le valide.
+  const auteurAvaitRaison = async () => {
+    setEnCours(true);
+    try {
+      const r = await rpcAdmin("admin_annuler_goupil", { p_id: p.id });
+      if (!r || !r.ok) throw new Error((r && r.raison) || "refusé");
+      delete _cacheAdmin["rpc:admin_goupil"];
+      await agir("valide", null, null, "✅ Nom de l'auteur remis et validé : " + (auteur.nom || "trouvaille"));
+    } catch (e) { dire("❌ " + ((e && e.message) || "Échec")); setEnCours(false); }
+  };
+
+  const gros = (ico, titre, sous, onClick, couleur, plein) => (
+    <button disabled={enCours} onClick={onClick}
+      style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", padding: "10px 12px", borderRadius: 11, cursor: "pointer",
+        border: `1.5px solid ${couleur}`, background: plein ? couleur + "22" : "transparent", color: C.papier, opacity: enCours ? 0.5 : 1 }}>
+      <span style={{ fontSize: 20, flexShrink: 0 }}>{ico}</span>
+      <span style={{ minWidth: 0 }}>
+        <span style={{ display: "block", fontFamily: sans, fontSize: 13.5, fontWeight: 700, color: couleur }}>{titre}</span>
+        <span style={{ display: "block", fontFamily: sans, fontSize: 12, color: C.papierClair }}>{sous}</span>
+      </span>
+    </button>
+  );
+  const petitBtn = (ico, libelle, onClick, couleur) => (
+    <button disabled={enCours} onClick={onClick}
+      style={{ flex: 1, minWidth: 0, fontFamily: sans, fontSize: 11.5, fontWeight: 700, padding: "8px 4px", borderRadius: 10, cursor: "pointer", border: `1px solid ${couleur}`, background: "transparent", color: couleur, opacity: enCours ? 0.5 : 1 }}>
       {ico}<br />{libelle}
     </button>
   );
+
   return (
     <div style={{ ...CARTE_ADMIN, padding: 0, overflow: "hidden" }}>
       {p.photo_url && (
-        <img src={p.photo_url} alt={nomPost(p, "Photo")} loading="lazy" decoding="async" onClick={() => setGrand((g) => !g)}
-          style={{ display: "block", width: "100%", height: grand ? "auto" : 220, maxHeight: grand ? "none" : 220, objectFit: grand ? "contain" : "cover", background: "#000", cursor: "zoom-in" }} />
-      )}
-      <div style={{ padding: 12 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontFamily: serif, fontSize: 17, fontWeight: 700, color: C.papier }}>{nomPost(p, "Sans nom")}</div>
-            {p.espece_sci && <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 13.5, color: C.ambre }}>{p.espece_sci}</div>}
-            {p.espece_sci_ia && <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre, marginTop: 2 }}>IA d'origine : <i>{p.espece_sci_ia || p.espece_ia}</i></div>}
-          </div>
-          <div style={{ flexShrink: 0, textAlign: "right" }}>
-            {p.confiance != null && <div style={{ fontFamily: serif, fontSize: 18, fontWeight: 700, color: p.confiance >= 70 ? C.lichen : C.ambre }}>{p.confiance} %</div>}
-            <div style={{ fontFamily: sans, fontSize: 11, color: statut.couleur }}>{statut.ico} {statut.libelle}</div>
-          </div>
+        <div style={{ position: "relative" }}>
+          <img src={p.photo_url} alt={nomPost(p, "Photo")} loading="lazy" decoding="async" onClick={() => setGrand((g) => !g)}
+            style={{ display: "block", width: "100%", height: grand ? "auto" : 260, maxHeight: grand ? "none" : 260, objectFit: grand ? "contain" : "cover", background: "#000", cursor: "zoom-in" }} />
+          {!grand && <span style={{ position: "absolute", right: 8, bottom: 8, fontFamily: sans, fontSize: 11, padding: "3px 8px", borderRadius: 12, background: "rgba(0,0,0,.6)", color: "#EEE" }}>🔍 toucher pour agrandir</span>}
         </div>
-        {p.renomme_par === "goupil" && (
-          <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 9, background: "#2B2218", border: "1px solid #6B4F30", fontFamily: sans, fontSize: 12, lineHeight: 1.45, color: "#E8C79A" }}>
-            <b>✏️ Renommée par Goupil</b>{p.renomme_le ? " " + ilYa(p.renomme_le) : ""}. Nom d'origine : <b>{p.nom_avant || "—"}</b>{p.nom_sci_avant ? <> <i>{p.nom_sci_avant}</i></> : null}
-            <div style={{ marginTop: 7 }}>
-              <button disabled={enCours} onClick={async () => {
-                setEnCours(true);
-                try {
-                  const r = await rpcAdmin("admin_annuler_goupil", { p_id: p.id });
-                  if (!r || !r.ok) throw new Error((r && r.raison) || "refusé");
-                  invaliderCacheValidation(); delete _cacheAdmin["rpc:admin_goupil"];
-                  dire("✓ ↩️ Nom d'origine remis : " + (p.nom_avant || p.nom_sci_avant || "trouvaille"));
-                  onTraitee(p.id);
-                } catch (e) { dire("❌ " + ((e && e.message) || "Échec")); setEnCours(false); }
-              }} style={{ fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "6px 10px", borderRadius: 9, cursor: "pointer", border: "1px solid #8A6E4E", background: "transparent", color: "#E8C79A", opacity: enCours ? 0.5 : 1 }}>
-                ↩️ Remettre le nom d'origine
-              </button>
+      )}
+      <div style={{ padding: 12, display: "grid", gap: 8 }}>
+        <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, lineHeight: 1.45 }}>
+          {p.auteur || "?"} · {new Date(p.date_obs || p.created_at).toLocaleDateString("fr-FR")}{p.lieu ? " · " + p.lieu : ""}
+          {p.nb_commentaires > 0 ? " · 💬 " + p.nb_commentaires : ""}{p.precision === "sensible" ? " · 🛡️ floutée" : ""}
+          {mode === "traites" && <span style={{ color: statut.couleur, fontWeight: 700 }}> · {statut.ico} {statut.libelle}</span>}
+          {p.note ? <div style={{ fontStyle: "italic", marginTop: 3 }}>« {String(p.note).slice(0, 160)} »</div> : null}
+        </div>
+
+        {/* Les noms en présence */}
+        <NomCandidat qui={"👤 Publié par " + (p.auteur || "l'auteur")} detail={p.confiance != null ? "IA " + p.confiance + " %" : null}
+          nom={auteur.nom} sci={auteur.sci} affiche={!renomme} />
+        {goupil && !memeNom && (
+          <>
+            {relation && <div style={{ fontFamily: sans, fontSize: 12, fontWeight: 700, color: relation[2], textAlign: "center" }}>{relation[0]} {relation[1]}</div>}
+            <NomCandidat qui="🦊 Goupil" detail={a && a.probabilite != null ? "sûr à " + Math.round(a.probabilite * 100) + " %" : null} couleur="#E8C79A"
+              nom={goupil.nom} sci={goupil.sci} affiche={renomme} />
+          </>
+        )}
+        {memeNom && <div style={{ fontFamily: sans, fontSize: 12, color: "#8FB573" }}>🦊 👍 Goupil est d'accord{a.probabilite != null ? " (" + Math.round(a.probabilite * 100) + " %)" : ""}.</div>}
+        {!goupil && a && !memeNom && VERDICTS_GOUPIL[a.verdict] && (
+          <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre }}>🦊 {VERDICTS_GOUPIL[a.verdict].ico} Goupil : {VERDICTS_GOUPIL[a.verdict].texte}.</div>
+        )}
+        {raisons.length > 0 && <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre }}>Pourquoi elle est là : {raisons.join(" · ")}.</div>}
+
+        {/* La décision */}
+        {corriger ? (
+          <CorrectionEspece initial={p} enCours={enCours} onAnnuler={() => setCorriger(false)} onValider={(nom, sci) => agir("corrige", nom, sci, "✏️ Corrigée en : " + (nom || sci))} />
+        ) : mode === "traites" ? (
+          <div style={{ display: "flex", gap: 6 }}>
+            {petitBtn("↩️", "Remettre à vérifier", () => agir("non_verifie"), C.papierSombre)}
+            {petitBtn("✏️", "Corriger le nom", () => setCorriger(true), C.ambre)}
+          </div>
+        ) : (
+          <div style={{ display: "grid", gap: 7, marginTop: 2 }}>
+            <div style={{ fontFamily: sans, fontSize: 13, fontWeight: 700, color: C.papier }}>Quel nom est le bon ?</div>
+            {renomme ? (
+              <>
+                {gros("🦊", "Goupil a raison", "Valider « " + court(goupil.nom) + " »", () => agir("valide", null, null, "✅ Validée : " + goupil.nom), C.lichen, true)}
+                {gros("👤", "L'auteur avait raison", "Remettre et valider « " + court(auteur.nom) + " »", auteurAvaitRaison, "#C9A24B")}
+              </>
+            ) : goupil && !memeNom ? (
+              <>
+                {gros("👤", "L'auteur a raison", "Valider « " + court(auteur.nom || auteur.sci) + " »", () => agir("valide", null, null, "✅ Validée : " + (auteur.nom || auteur.sci)), C.lichen, true)}
+                {gros("🦊", "Goupil a raison", "Remplacer par « " + court(goupil.nom) + " »", () => agir("corrige", goupil.nom, goupil.sci, "✏️ Corrigée en : " + goupil.nom), "#C9A24B")}
+              </>
+            ) : (
+              gros("✅", "C'est le bon nom", "Valider « " + court(auteur.nom || auteur.sci || "Sans nom") + " »", () => agir("valide", null, null, "✅ Validée : " + (auteur.nom || auteur.sci || "trouvaille")), C.lichen, true)
+            )}
+            <div style={{ display: "flex", gap: 6 }}>
+              {petitBtn("✏️", "Autre nom…", () => setCorriger(true), C.ambre)}
+              {petitBtn("🤷", "Je ne sais pas", () => agir("douteux", null, null, "🤷 Marquée douteuse : " + nomPost(p, "trouvaille")), "#C9A24B")}
+              {petitBtn("🚫", "Photo inutilisable", () => agir("rejete", null, null, "🚫 Rejetée : " + nomPost(p, "trouvaille")), C.rouge)}
+            </div>
+            <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, lineHeight: 1.4 }}>
+              🤷 la garde sur le mur avec « identification incertaine ». 🚫 la garde sur le mur mais l'exclut des exports pour la science.
             </div>
           </div>
         )}
-        {(p.raisons || []).length > 0 && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
-            {p.raisons.map((r) => (
-              <span key={r} style={{ fontFamily: sans, fontSize: 11, padding: "3px 8px", borderRadius: 10, background: r === "doute" ? "#3A2A1A" : C.fond, border: `1px solid ${r === "doute" ? "#8A6E2E" : C.bordure}`, color: C.papierClair }}>
-                {RAISONS_VALIDATION[r] || r}{r === "doute" && p.nb_doutes > 1 ? " ×" + p.nb_doutes : ""}
-              </span>
-            ))}
-          </div>
-        )}
-        <AvisGoupil a={p.avis_goupil} />
-        <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, marginTop: 8, lineHeight: 1.45 }}>
-          {p.auteur || "?"} · {new Date(p.date_obs || p.created_at).toLocaleDateString("fr-FR")}{p.lieu ? " · " + p.lieu : ""}
-          {p.nb_commentaires > 0 ? " · 💬 " + p.nb_commentaires : ""}{p.precision === "sensible" ? " · 🛡️ floutée" : ""}
-          {p.note ? <div style={{ fontStyle: "italic", marginTop: 3 }}>« {String(p.note).slice(0, 160)} »</div> : null}
-        </div>
-        {corriger
-          ? <CorrectionEspece initial={p} enCours={enCours} onAnnuler={() => setCorriger(false)} onValider={(nom, sci) => agir("corrige", nom, sci)} />
-          : mode === "traites"
-            ? <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
-                {btn("↩️", "À revérifier", "non_verifie", C.papierSombre)}
-                <button disabled={enCours} onClick={() => setCorriger(true)} style={{ flex: 1, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "9px 4px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.ambre}`, background: "transparent", color: C.ambre }}>✏️<br />Corriger</button>
-              </div>
-            : <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
-                {btn("✅", "Valider", "valide", C.lichen)}
-                <button disabled={enCours} onClick={() => setCorriger(true)} style={{ flex: 1, minWidth: 0, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "9px 4px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.ambre}`, background: "transparent", color: C.ambre }}>✏️<br />Corriger</button>
-                {btn("🤔", "Douteuse", "douteux", "#C9A24B")}
-                {btn("🚫", "Rejeter", "rejete", C.rouge)}
-              </div>}
       </div>
     </div>
   );
@@ -7886,11 +7956,10 @@ function AdminValidation({ dire }) {
     <div style={{ display: "grid", gap: 10 }}>
       <Segments petit valeur={mode} onChange={setMode} options={[["prioritaires", "À revoir"], ["goupil_accord", "🦊 OK"], ["non_verifies", "Toutes"], ["traites", "Traitées"]]} />
       <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, lineHeight: 1.5 }}>
-        {mode === "prioritaires" ? "Les trouvailles non vérifiées avec un doute, un désaccord de Goupil, sans espèce, pas jusqu'à l'espèce ou à confiance faible. Les doutes d'abord, puis les désaccords de Goupil."
+        {mode === "prioritaires" ? "Pour chaque trouvaille : regarde la photo, puis choisis le bon nom. Celles renommées par Goupil et celles où quelqu'un doute passent en premier."
           : mode === "goupil_accord" ? "Les trouvailles non vérifiées sur lesquelles Goupil, avec son propre passage BioCLIP, est d'accord : un coup d'œil sur la photo suffit souvent. Goupil ne valide jamais seul."
           : mode === "traites" ? "Les dernières trouvailles validées, corrigées, douteuses ou rejetées."
           : "Toutes les trouvailles pas encore vérifiées, des plus récentes aux plus anciennes."}
-        {" "}Une trouvaille <b style={{ color: C.papier }}>rejetée</b> reste sur le mur mais ne part jamais dans un export pour la science.
       </div>
       <CadreModeration donnees={donnees}>
         <div style={{ fontFamily: sans, fontSize: 13, color: C.papier, fontWeight: 700 }}>{d.total} trouvaille{d.total > 1 ? "s" : ""}</div>

@@ -1,6 +1,6 @@
-// BioDex v2.31 — Service Worker
+// BioDex v2.32 — Service Worker
 // © 2026 Sylvain Mercier. Tous droits réservés.
-const CACHE = "biodex-v2-31";
+const CACHE = "biodex-v2-32";
 const SHELL = [
   "./",
   "./index.html",
