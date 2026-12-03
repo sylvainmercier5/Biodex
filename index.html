@@ -814,6 +814,7 @@ const VERSION = "v2.23";
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
 const ANCIENNE_ADRESSE = typeof location !== "undefined" && location.hostname === "lucanus.netlify.app";
+const NOUVELLE_ADRESSE = typeof location !== "undefined" && location.hostname === "biodex.larenardiere87.com";
 
 // ============================================================
 // Lien de soutien (dons). Colle ici ton lien PayPal.me (ou Ko-fi, etc.).
@@ -1480,6 +1481,50 @@ const cielOf = (id) => CIELS.find((c) => c.id === id) || null;
 let _modelePromise = null;
 
 
+
+// v2.23 — Bienvenue à la nouvelle adresse : la collection et les notifications sont liées à
+// l'adresse du site. On aide à les récupérer (reconnexion par e-mail, notifications à réactiver).
+function RappelsNouvelleAdresse({ utilisateur, nbObservations, onConnexion }) {
+  const lu = (cle) => { try { return localStorage.getItem(cle) === "1"; } catch { return false; } };
+  const [cache, setCache] = useState(() => ({ connexion: lu("biodex_nouv_connexion_vu"), notifs: lu("biodex_nouv_notifs_vu") }));
+  const [push, setPush] = useState("");
+  const [enCours, setEnCours] = useState(false);
+  useEffect(() => {
+    if (!NOUVELLE_ADRESSE || !utilisateur || cache.notifs) return;
+    let vivant = true;
+    etatPush().then((e) => { if (vivant) setPush(e); }).catch(() => {});
+    return () => { vivant = false; };
+  }, [utilisateur, cache.notifs]);
+  if (!NOUVELLE_ADRESSE || !MUR_ACTIF) return null;
+  const masquer = (cle, champ) => { try { localStorage.setItem(cle, "1"); } catch {} setCache((c) => ({ ...c, [champ]: true })); };
+  const bloc = (icone, titre, texte, bouton, action, fermer) => (
+    <div style={{ maxWidth: 560, margin: "0 auto", padding: "10px 16px 0" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 11, padding: "12px 14px", borderRadius: 10, background: "linear-gradient(135deg, #1F2A1A, #182014)", border: "1px solid #5E7A45", boxShadow: "0 2px 8px rgba(0,0,0,.3)" }}>
+        <span style={{ fontSize: 22, flexShrink: 0 }}>{icone}</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 700, color: C.ambreClair, lineHeight: 1.35 }}>{titre}</div>
+          <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2, lineHeight: 1.4 }}>{texte}</div>
+        </div>
+        <button onClick={fermer} aria-label="Masquer" style={{ background: "none", border: "none", color: C.papierSombre, fontSize: 18, cursor: "pointer", padding: "6px 4px", flexShrink: 0, lineHeight: 1 }}>×</button>
+        <Bouton variante="primaire" onClick={action} disabled={enCours}>{enCours ? "…" : bouton}</Bouton>
+      </div>
+    </div>
+  );
+  if (!utilisateur && nbObservations === 0 && !cache.connexion) {
+    return bloc("👋", "BioDex a une nouvelle adresse", "Tu avais déjà une collection ? Connecte-toi avec ton e-mail : elle revient toute seule.",
+      "Me connecter", onConnexion, () => masquer("biodex_nouv_connexion_vu", "connexion"));
+  }
+  if (utilisateur && push === "inactif" && !cache.notifs) {
+    return bloc("🔔", "Réactive tes notifications", "Avec la nouvelle adresse de BioDex, ton téléphone doit les autoriser une nouvelle fois.",
+      "Réactiver", async () => {
+        setEnCours(true);
+        try { await activerPush(); masquer("biodex_nouv_notifs_vu", "notifs"); montrerToast("🔔 Notifications réactivées"); }
+        catch (e) { montrerToast(e && e.message === "refuse" ? "Notifications bloquées : autorise-les dans les réglages du navigateur." : "Impossible pour le moment, réessaie plus tard."); }
+        finally { setEnCours(false); }
+      }, () => masquer("biodex_nouv_notifs_vu", "notifs"));
+  }
+  return null;
+}
 
 // ---------- Identification "cloud" précise (via la fonction serveur + Claude) ----------
 // v2.22 — Le jeton de l'identité Supabase accompagne chaque demande : le serveur
@@ -8480,7 +8525,7 @@ function PasserelleInat({ obs }) {
   );
 }
 
-function Presentation({ onCommencer, prenomActuel, onDefinirPrenom }) {
+function Presentation({ onCommencer, prenomActuel, onDefinirPrenom, onDejaCompte }) {
   const [etape, setEtape] = useState(1); // 1 = présentation, 2 = « je me présente » (optionnel)
   const [nom, setNom] = useState(prenomActuel || "");
   const [embleme, setEmbleme] = useState(EMBLEME_DEFAUT);
@@ -8593,6 +8638,13 @@ function Presentation({ onCommencer, prenomActuel, onDefinirPrenom }) {
           <button onClick={() => setEtape(2)} className="bd-press" style={{ width: "100%", fontFamily: sans, fontSize: 16, fontWeight: 800, padding: "15px 0", borderRadius: 14, cursor: "pointer", border: "none", color: C.encre, background: `linear-gradient(#E4C878, #C9A24B)`, boxShadow: "0 4px 14px rgba(201,162,75,.3)" }}>
             Commencer l'aventure →
           </button>
+          {/* v2.23 — À la nouvelle adresse, les habitués voient d'abord cet écran : on leur
+              montre tout de suite le chemin pour retrouver leur collection. */}
+          {NOUVELLE_ADRESSE && MUR_ACTIF && onDejaCompte && (
+            <button onClick={onDejaCompte} className="bd-lien" style={{ display: "block", margin: "12px auto 0", fontFamily: sans, fontSize: 14, color: C.ambreClair, background: "none", border: "none", cursor: "pointer", textDecoration: "underline" }}>
+              J'avais déjà BioDex : je me reconnecte
+            </button>
+          )}
           <div style={{ textAlign: "center", fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 14, lineHeight: 1.5 }}>
             🐞 Chaque photo compte pour mieux connaître — et protéger — ces petites bêtes qui font tourner le monde.
           </div>
@@ -17769,6 +17821,10 @@ function BioDex() {
         </div>
       )}
 
+      {!majDispo && (vue === "accueil") && (
+        <RappelsNouvelleAdresse utilisateur={utilisateur} nbObservations={observations.length} onConnexion={() => setVue("connexion")} />
+      )}
+
       {MUR_ACTIF && ANCIENNE_ADRESSE && !utilisateur && !rappelDemenagementCache && observations.length > 0 && !majDispo && (vue === "accueil") && (
         <div style={{ maxWidth: 560, margin: "0 auto", padding: "10px 16px 0" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 11, padding: "12px 14px", borderRadius: 10, background: "linear-gradient(135deg, #1F2A1A, #182014)", border: "1px solid #5E7A45", boxShadow: "0 2px 8px rgba(0,0,0,.3)" }}>
@@ -17945,7 +18001,11 @@ function BioDex() {
       )}
       <Celebrations />
       {montrerPresentation && (
-        <Presentation prenomActuel={prenom} onDefinirPrenom={definirPrenom} onCommencer={() => {
+        <Presentation prenomActuel={prenom} onDefinirPrenom={definirPrenom} onDejaCompte={() => {
+          try { localStorage.setItem("biodex_presentation_vue", "1"); if (NOUVEAUTES.length) localStorage.setItem("biodex_nouveautes_vu", NOUVEAUTES[0].v); } catch {}
+          setMontrerPresentation(false);
+          setVue("connexion");
+        }} onCommencer={() => {
           try {
             localStorage.setItem("biodex_presentation_vue", "1");
             // v1.75 — Quelqu'un qui vient d'installer n'est pas "en retard" sur le

@@ -143,3 +143,22 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.export_utilisateurs() from public, anon, authenticated;
 grant execute on function public.export_utilisateurs() to service_role;
+
+-- ---------- v2.23 : un seul abonnement push par (personne, appareil) ----------
+-- Au déménagement vers biodex.larenardiere87.com, réactiver les notifications crée un
+-- nouvel abonnement ; l'ancien (lucanus.netlify.app) ferait doublon.
+create or replace function public.push_enregistrer(p_endpoint text, p_p256dh text, p_auth text, p_prefs jsonb, p_appareil text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare moi uuid := auth.uid();
+begin
+  if moi is null then return jsonb_build_object('ok', false, 'raison', 'identite'); end if;
+  if p_endpoint is null or p_endpoint not like 'https://%' then return jsonb_build_object('ok', false, 'raison', 'endpoint'); end if;
+  insert into public.push_abonnements (owner_id, endpoint, p256dh, auth, prefs, appareil)
+  values (moi, p_endpoint, p_p256dh, p_auth, coalesce(p_prefs, '{"suggestions": true, "commentaires": true, "reactions": true, "defis": true, "mur": false}'::jsonb), left(p_appareil, 200))
+  on conflict (endpoint) do update set owner_id = excluded.owner_id, p256dh = excluded.p256dh, auth = excluded.auth, prefs = excluded.prefs, appareil = excluded.appareil;
+  if p_appareil is not null and length(p_appareil) > 20 then
+    delete from public.push_abonnements
+    where owner_id = moi and appareil = left(p_appareil, 200) and endpoint <> p_endpoint;
+  end if;
+  return jsonb_build_object('ok', true);
+end; $$;
