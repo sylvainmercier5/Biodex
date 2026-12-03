@@ -105,7 +105,7 @@ function tokensTexte(s) { return Math.ceil(String(s || "").length / 3.8); }
 // dans la console Claude. Celle-ci freine AVANT le mur, et permet un message
 // clair à la personne au lieu d'une erreur brute.
 const SB_URL = process.env.SUPABASE_URL || "";
-const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const SB_SERVICE = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 const BUDGET_ACTIF = Boolean(SB_URL && SB_SERVICE);
 
 async function rpc(nom, corps) {
@@ -164,7 +164,7 @@ async function ajusterBudget(delta) {
 // (heure de Paris), les identifications de CETTE identité. Les admins ne sont pas limités.
 // Sans jeton (ancienne version de l'appli encore en cache), seule la limite par IP joue.
 const LIMITE_JOUR = Math.max(1, Number(process.env.BIODEX_LIMITE_JOUR || 40));
-const SB_PUBLIQUE = process.env.SUPABASE_KEY || "";
+const SB_PUBLIQUE = (process.env.SUPABASE_KEY || "").trim();
 
 async function compterIdentification(jeton) {
   if (!SB_URL || !SB_PUBLIQUE || !jeton) return { autorise: true, sans: "jeton" };

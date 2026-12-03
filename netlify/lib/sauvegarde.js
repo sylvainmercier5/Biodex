@@ -9,7 +9,7 @@
 const zlib = require("zlib");
 
 const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const SB_SERVICE = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 const GARDER_JOURS = 14;
 
 function enTetes(extra) {

@@ -7,7 +7,7 @@
 //   • base    : une lecture simple dans Supabase ;
 //   • budget  : part de l'enveloppe IA du mois déjà consommée (alerte à 90 %).
 const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const SB_SERVICE = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 const BIOCLIP_URL = (process.env.BIOCLIP_URL || "").replace(/\/$/, "");
 
 function enTetesSb(extra) {
