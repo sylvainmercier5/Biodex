@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.25";
+const VERSION = "v2.26";
 // v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
@@ -2823,6 +2823,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.26", date: "2026-12", items: [
+    "🛡️ Administration remaniée : trois espaces (Pilotage, Modération, Outils), données chargées seulement quand on en a besoin et gardées une minute, recherche et pagination dans la modération, photos chargées au fil du défilement.",
+  ] },
   { v: "2.25", date: "2026-12", items: [
     "💶 Administration : onglets « Dépenses » (coût IA par jour, par mois, par chemin et par modèle, projection de fin de mois) et « Stockage » (base et fichiers face aux limites Supabase, croissance, sauvegardes).",
   ] },
@@ -6669,20 +6672,8 @@ function ilYa(iso) {
   return "il y a " + Math.round(h / 24) + " j";
 }
 function AdminSante() {
-  const [d, setD] = useState(null);
-  const [etat, setEtat] = useState("chargement");
-  const [detailErreur, setDetailErreur] = useState("");
-  const charger = async () => {
-    setEtat("chargement");
-    try {
-      const sb = clientSupabase();
-      if (!sb) throw new Error("Service non configuré");
-      const { data, error } = await avecDelai(sb.rpc("admin_tableau_de_bord"), 15000, "adminTableauDeBord");
-      if (error) throw error;
-      setD(data); setEtat("ok");
-    } catch (e) { setDetailErreur(String((e && e.message) || e)); setEtat("echec"); }
-  };
-  useEffect(() => { charger(); }, []);
+  const { d, etat, err: detailErreur, charger, enCours, maj } = useAdminRpc("admin_tableau_de_bord", 60000);
+  const detailErreurOuErr = detailErreur;
 
   const carte = { background: C.panneau, border: `1px solid ${C.bordure}`, borderRadius: 14, padding: 14 };
   const titre = { fontFamily: sans, fontSize: 11, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: C.lichen, marginBottom: 9 };
@@ -6715,6 +6706,7 @@ function AdminSante() {
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      <BarreMaj maj={maj} enCours={enCours} err={etat === "ok" && detailErreurOuErr} onRafraichir={() => charger()} />
       <div style={{ ...carte, display: "flex", alignItems: "center", gap: 11, borderColor: enSouci.length || surveillanceVieille ? C.rouge : "#4E6B3A" }}>
         <span style={{ fontSize: 24 }}>{enSouci.length || surveillanceVieille ? "⚠️" : "✅"}</span>
         <div style={{ flex: 1 }}>
@@ -6803,7 +6795,6 @@ function AdminSante() {
           ))}
       </div>
 
-      <Bouton onClick={charger} style={{ width: "100%" }}>↻ Rafraîchir</Bouton>
     </div>
   );
 }
@@ -6816,22 +6807,66 @@ const tailleAdmin = (o) => {
   if (o >= 1048576) return (o / 1048576).toFixed(1).replace(".", ",") + " Mo";
   return Math.round(o / 1024) + " Ko";
 };
-function useAdminRpc(nom) {
-  const [d, setD] = useState(null);
-  const [etat, setEtat] = useState("chargement");
+// v2.26 — Cache des données d'administration : changer d'onglet n'interroge plus le
+// serveur si les données ont moins d'une minute. Les anciennes restent affichées pendant
+// une actualisation (pas d'écran de chargement qui clignote).
+const _cacheAdmin = {};
+const FRAICHEUR_ADMIN_MS = 60000;
+function useDonneesAdmin(cle, lire, auto) {
+  const c = _cacheAdmin[cle];
+  const [d, setD] = useState(c ? c.d : null);
+  const [etat, setEtat] = useState(c ? "ok" : "chargement");
   const [err, setErr] = useState("");
+  const [enCours, setEnCours] = useState(false);
+  const [maj, setMaj] = useState(c ? c.t : 0);
+  const vivant = useRef(true);
   const charger = async () => {
-    setEtat("chargement");
+    setEnCours(true);
     try {
-      const sb = clientSupabase();
-      if (!sb) throw new Error("Service non configuré");
-      const { data, error } = await avecDelai(sb.rpc(nom), 15000, nom);
-      if (error) throw error;
-      setD(data); setEtat("ok");
-    } catch (e) { setErr(String((e && e.message) || e)); setEtat("echec"); }
+      const data = await lire();
+      _cacheAdmin[cle] = { d: data, t: Date.now() };
+      if (!vivant.current) return;
+      setD(data); setMaj(Date.now()); setEtat("ok"); setErr("");
+    } catch (e) {
+      if (!vivant.current) return;
+      setErr(String((e && e.message) || e));
+      if (!_cacheAdmin[cle]) setEtat("echec");
+    } finally { if (vivant.current) setEnCours(false); }
   };
-  useEffect(() => { charger(); }, []);
-  return { d, etat, err, charger };
+  useEffect(() => {
+    vivant.current = true;
+    const cc = _cacheAdmin[cle];
+    if (!cc || Date.now() - cc.t > FRAICHEUR_ADMIN_MS) charger();
+    let id = null;
+    if (auto) id = setInterval(() => { if (document.visibilityState === "visible") charger(); }, auto);
+    return () => { vivant.current = false; if (id) clearInterval(id); };
+  }, [cle]);
+  // Mise à jour locale (après une suppression), sans repasser par le serveur.
+  const modifier = (f) => setD((x) => { const n = f(x); if (_cacheAdmin[cle]) _cacheAdmin[cle].d = n; return n; });
+  return { d, etat, err, charger, enCours, maj, modifier };
+}
+function useAdminRpc(nom, auto) {
+  return useDonneesAdmin("rpc:" + nom, async () => {
+    const sb = clientSupabase();
+    if (!sb) throw new Error("Service non configuré");
+    const { data, error } = await avecDelai(sb.rpc(nom), 15000, nom);
+    if (error) throw error;
+    return data;
+  }, auto);
+}
+// Bandeau « mis à jour il y a… » + actualiser, en tête de chaque onglet.
+function BarreMaj({ maj, enCours, onRafraichir, err }) {
+  const [, forcer] = useState(0);
+  useEffect(() => { const id = setInterval(() => forcer((n) => n + 1), 30000); return () => clearInterval(id); }, []);
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, fontFamily: sans, fontSize: 11.5, color: err ? C.rouge : C.papierSombre }}>
+      <span>{enCours ? "Actualisation…" : err ? "⚠️ Actualisation impossible, données du " + new Date(maj).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : maj ? "Mis à jour " + ilYa(new Date(maj).toISOString()) : ""}</span>
+      <button onClick={onRafraichir} disabled={enCours} aria-label="Actualiser"
+        style={{ flexShrink: 0, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "6px 11px", borderRadius: 9, cursor: enCours ? "default" : "pointer", border: `1px solid ${C.bordure}`, background: C.panneau, color: C.papier, opacity: enCours ? 0.5 : 1 }}>
+        ↻ Actualiser
+      </button>
+    </div>
+  );
 }
 const CARTE_ADMIN = { minWidth: 0, background: C.panneau, border: `1px solid ${C.bordure}`, borderRadius: 14, padding: 14 };
 const TITRE_ADMIN = { fontFamily: sans, fontSize: 11, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: C.lichen, marginBottom: 9 };
@@ -6901,7 +6936,8 @@ const NOMS_SOURCES = { bioclip: "BioCLIP sûr (Haiku complète la fiche)", "clau
 const NOMS_MODES = { identification: "Identification photo", affinage: "Affinage", fiche: "Fiche d'espèce", carte: "Carte de jeu" };
 
 function AdminDepenses() {
-  const { d, etat, err, charger } = useAdminRpc("admin_depenses");
+  const { d, etat, err, charger, enCours, maj } = useAdminRpc("admin_depenses");
+  const detailErreurOuErr = err;
   if (etat === "chargement") return <Chargement />;
   if (etat === "echec") return <Erreur onReessayer={charger}>Dépenses indisponibles ({err}).</Erreur>;
   const mois = d.mois || [];
@@ -6917,6 +6953,7 @@ function AdminDepenses() {
   const jourCourt = (iso) => new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      <BarreMaj maj={maj} enCours={enCours} err={etat === "ok" && detailErreurOuErr} onRafraichir={() => charger()} />
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
         <div style={CARTE_ADMIN}>
           <div style={TITRE_ADMIN}>Ce mois-ci</div>
@@ -6991,13 +7028,13 @@ function AdminDepenses() {
         · Claude (facture réelle) : <a href="https://console.anthropic.com/settings/usage" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>console ↗</a><br />
         · BioCLIP : gratuit (ton ordinateur spotyserbe).
       </div>
-      <Bouton onClick={charger} style={{ width: "100%" }}>↻ Rafraîchir</Bouton>
     </div>
   );
 }
 
 function AdminStockage() {
-  const { d, etat, err, charger } = useAdminRpc("admin_stockage");
+  const { d, etat, err, charger, enCours, maj } = useAdminRpc("admin_stockage");
+  const detailErreurOuErr = err;
   if (etat === "chargement") return <Chargement />;
   if (etat === "echec") return <Erreur onReessayer={charger}>Stockage indisponible ({err}).</Erreur>;
   const buckets = d.buckets || [];
@@ -7008,6 +7045,7 @@ function AdminStockage() {
   const NOMS_BUCKETS = { photos: "Photos du mur (publiques)", collections: "Collections sauvegardées (privées)", sauvegardes: "Sauvegardes de la base (privées)" };
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      <BarreMaj maj={maj} enCours={enCours} err={etat === "ok" && detailErreurOuErr} onRafraichir={() => charger()} />
       <div style={CARTE_ADMIN}>
         <div style={TITRE_ADMIN}>Offre gratuite Supabase</div>
         <JaugeAdmin libelle="Base de données" utilise={d.base_octets} limite={d.base_limite} />
@@ -7057,130 +7095,106 @@ function AdminStockage() {
         ))}
         <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 6 }}>Une copie part aussi chaque nuit sur spotyserbe (60 jours gardés).</div>
       </div>
-      <Bouton onClick={charger} style={{ width: "100%" }}>↻ Rafraîchir</Bouton>
     </div>
   );
 }
 
+// v2.26 — Administration remaniée.
+//   • Trois espaces : Pilotage (santé, dépenses, stockage, communauté), Modération (mur,
+//     commentaires, idées, avis) et Outils (journal de l'appareil, maintenance).
+//   • Rien n'est chargé tant qu'on n'ouvre pas l'onglet qui en a besoin ; les données sont
+//     gardées une minute (cache partagé), et les suppressions mettent la liste à jour sur place.
+//   • Modération : recherche, 30 éléments à la fois, photos chargées au fil du défilement
+//     (avant : 300 photos pleine taille téléchargées dès l'ouverture de l'onglet Mur).
+const ESPACES_ADMIN = [
+  { id: "pilotage", libelle: "📈 Pilotage", onglets: [["sante", "🩺 Santé"], ["depenses", "💶 Dépenses"], ["stockage", "💾 Stockage"], ["communaute", "👥 Communauté"]] },
+  { id: "moderation", libelle: "🛡️ Modération", onglets: [["mur", "🌐 Mur"], ["commentaires", "💬 Commentaires"], ["idees", "💡 Idées"], ["avis", "😊 Avis"]] },
+  { id: "outils", libelle: "🧰 Outils", onglets: [["journal", "🐞 Journal"], ["maintenance", "🧹 Maintenance"]] },
+];
+const PAR_PAGE_ADMIN = 30;
+
+// Données de modération, chacune chargée à la demande et gardée en cache.
+function useModeration(type) {
+  const lecteurs = {
+    posts: () => chargerMur(300),
+    commentaires: () => chargerTousCommentaires(),
+    idees: async () => { const i = await chargerIdees(); return Array.isArray(i) ? i : []; },
+    avis: async () => { const a = await chargerAvis(); return Array.isArray(a) ? a : []; },
+  };
+  return useDonneesAdmin("modo:" + type, lecteurs[type]);
+}
+
+function ChampRechercheAdmin({ valeur, onChange, placeholder }) {
+  return (
+    <input type="search" value={valeur} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
+      style={{ width: "100%", boxSizing: "border-box", fontFamily: sans, fontSize: 14, padding: "10px 12px", borderRadius: 10, border: `1px solid ${C.bordure}`, background: C.panneau, color: C.papier }} />
+  );
+}
+
+// Liste filtrée et paginée, commune aux quatre onglets de modération.
+function ListeModeration({ elements, filtre, rendu, vide }) {
+  const [q, setQ] = useState("");
+  const [n, setN] = useState(PAR_PAGE_ADMIN);
+  useEffect(() => { setN(PAR_PAGE_ADMIN); }, [q]);
+  const normal = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const cherche = normal(q.trim());
+  const liste = cherche ? elements.filter((e) => normal(filtre(e)).includes(cherche)) : elements;
+  return (
+    <div style={{ display: "grid", gap: 9 }}>
+      <ChampRechercheAdmin valeur={q} onChange={setQ} placeholder={"Rechercher parmi " + elements.length + "…"} />
+      {cherche && <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre }}>{liste.length} résultat{liste.length > 1 ? "s" : ""}</div>}
+      {liste.length === 0 && <div style={{ ...CARTE_ADMIN, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>{cherche ? "Aucun résultat." : vide}</div>}
+      {liste.slice(0, n).map(rendu)}
+      {liste.length > n && (
+        <Bouton onClick={() => setN((x) => x + PAR_PAGE_ADMIN)} style={{ width: "100%" }}>
+          Afficher {Math.min(PAR_PAGE_ADMIN, liste.length - n)} de plus ({liste.length - n} restant{liste.length - n > 1 ? "s" : ""})
+        </Bouton>
+      )}
+    </div>
+  );
+}
+
+const BOUTON_SUPPR_ADMIN = (occupe) => ({ flexShrink: 0, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "6px 10px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.rouge}`, background: "transparent", color: C.rouge, opacity: occupe ? 0.5 : 1 });
+
 function Administration({ onFermer }) {
-  const [onglet, setOnglet] = useState("sante"); // sante | stats | mur | idees | membres | avis | commentaires | journal | maintenance
-  const [posts, setPosts] = useState([]);
-  const [idees, setIdees] = useState([]);
-  const [avis, setAvis] = useState([]);
-  const [coms, setComs] = useState([]);
-  const [etat, setEtat] = useState("chargement");
+  const lireOnglet = () => { try { return sessionStorage.getItem("biodex_admin_onglet") || "sante"; } catch { return "sante"; } };
+  const [onglet, setOngletBrut] = useState(lireOnglet);
+  const setOnglet = (o) => { setOngletBrut(o); try { sessionStorage.setItem("biodex_admin_onglet", o); } catch {} };
+  const espace = (ESPACES_ADMIN.find((e) => e.onglets.some(([id]) => id === onglet)) || ESPACES_ADMIN[0]).id;
   const [message, setMessage] = useState("");
   const [occupe, setOccupe] = useState(null);
+  const dire = (m) => { setMessage(m); setTimeout(() => setMessage(""), 3500); };
 
-  const recharger = async () => {
-    setEtat("chargement");
-    try {
-      const [p, i, a, com] = await Promise.all([chargerMur(300), chargerIdees().catch(() => []), chargerAvis().catch(() => []), chargerTousCommentaires().catch(() => [])]);
-      setPosts(p);
-      setIdees(Array.isArray(i) ? i : []);
-      setAvis(Array.isArray(a) ? a : []);
-      setComs(Array.isArray(com) ? com : []);
-      setEtat("ok");
-    } catch { setEtat("echec"); }
-  };
-  useEffect(() => { recharger(); }, []);
-
-  const supprimerPost = async (p) => {
-    if (!window.confirm(`Supprimer définitivement la trouvaille « ${nomPost(p, "?")} » de ${p.auteur || "?"} ?\n\nCette action est irréversible.`)) return;
-    setOccupe(p.id);
-    try {
-      // v1.80 — supprimerPost efface aussi la photo du stockage (avant, la
-      // modération laissait des photos orphelines : 443 fichiers pour 390 posts).
-      await supprimerPost(p);
-      setPosts((l) => l.filter((x) => x.id !== p.id));
-      setMessage("✓ Trouvaille supprimée.");
-    } catch (e) { setMessage("❌ " + (e.message || "Échec")); }
-    setOccupe(null);
-    setTimeout(() => setMessage(""), 3500);
-  };
-  const supprimerIdee = async (i) => {
-    if (!window.confirm("Supprimer définitivement cette idée ?\n\nCette action est irréversible.")) return;
-    setOccupe(i.id);
-    try {
-      await adminSupprimerIdee(i.id);
-      setIdees((l) => l.filter((x) => x.id !== i.id));
-      setMessage("✓ Idée supprimée.");
-    } catch (e) { setMessage("❌ " + (e.message || "Échec")); }
-    setOccupe(null);
-    setTimeout(() => setMessage(""), 3500);
-  };
-
-  const supprimerUnAvis = async (a) => {
-    if (!window.confirm("Supprimer définitivement cet avis ?\n\nCette action est irréversible.")) return;
-    setOccupe(a.id);
-    try {
-      await adminSupprimerAvis(a.id);
-      setAvis((l) => l.filter((x) => x.id !== a.id));
-      setMessage("✓ Avis supprimé.");
-    } catch (e) { setMessage("❌ " + (e.message || "Échec")); }
-    setOccupe(null);
-    setTimeout(() => setMessage(""), 3500);
-  };
-
-  const supprimerUnCommentaire = async (c) => {
-    if (!window.confirm("Supprimer définitivement ce commentaire ?\n\nCette action est irréversible.")) return;
-    setOccupe(c.id);
-    try {
-      await supprimerCommentaire(c.id);
-      setComs((l) => l.filter((x) => x.id !== c.id));
-      setMessage("✓ Commentaire supprimé.");
-    } catch (e) { setMessage("❌ " + (e.message || "Échec")); }
-    setOccupe(null);
-    setTimeout(() => setMessage(""), 3500);
-  };
-
-  // ── Stats globales
-  const especes = new Set(posts.map(cleEspeceMur).filter(Boolean));
-  const membres = {};
-  posts.forEach((p) => { const a = (p.auteur || "").trim(); if (a) membres[a] = (membres[a] || 0) + 1; });
-  const membresTri = Object.entries(membres).sort((a, b) => b[1] - a[1]);
-  const now = Date.now();
-  const posts7j = posts.filter((p) => now - new Date(p.created_at).getTime() < 7 * 864e5).length;
-  const posts30j = posts.filter((p) => now - new Date(p.created_at).getTime() < 30 * 864e5).length;
-  const actifs7j = new Set(posts.filter((p) => now - new Date(p.created_at).getTime() < 7 * 864e5).map((p) => p.auteur)).size;
-  const idesNonRealisees = idees.filter((i) => !i.realisee).length;
-  const avisAvecNote = avis.filter((a) => a.note > 0);
-  const noteMoyenne = avisAvecNote.length ? (avisAvecNote.reduce((s, a) => s + a.note, 0) / avisAvecNote.length) : 0;
-
-  const carte = { background: C.panneau, border: `1px solid ${C.bordure}`, borderRadius: 14, padding: 14 };
-  const ongletBtn = (id, label) => (
-    <button key={id} onClick={() => setOnglet(id)}
-      style={{ flexShrink: 0, fontFamily: sans, fontSize: 12.5, fontWeight: onglet === id ? 700 : 400, padding: "7px 13px", borderRadius: 18, cursor: "pointer",
-        border: `1px solid ${onglet === id ? C.ambre : C.bordure}`, background: onglet === id ? C.ambre : C.panneau, color: onglet === id ? C.encre : C.papier }}>
-      {label}
+  const puce = (actif, onClick, libelle, cle) => (
+    <button key={cle} onClick={onClick} aria-pressed={actif}
+      style={{ flexShrink: 0, fontFamily: sans, fontSize: 12.5, fontWeight: actif ? 700 : 400, padding: "7px 13px", borderRadius: 18, cursor: "pointer",
+        border: `1px solid ${actif ? C.ambre : C.bordure}`, background: actif ? C.ambre : C.panneau, color: actif ? C.encre : C.papier }}>
+      {libelle}
     </button>
   );
+  const espaceCourant = ESPACES_ADMIN.find((e) => e.id === espace);
 
   return (
     <div style={{ padding: 16, maxWidth: 560, margin: "0 auto" }}>
       <Retour onClick={onFermer} />
+      <TitreEcran icone="bouclier" titre="Administration" sous="Accès vérifié par le serveur" style={{ marginBottom: 12 }} />
 
-      <TitreEcran icone="bouclier" titre="Administration" sous="Accès vérifié par le serveur" style={{ marginBottom: 8 }} />
-      <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginBottom: 14, lineHeight: 1.5, fontStyle: "italic" }}>
-        Les suppressions sont définitives et s'appliquent pour toute la bande.
+      <div role="tablist" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 10 }}>
+        {ESPACES_ADMIN.map((e) => (
+          <button key={e.id} role="tab" aria-selected={e.id === espace} onClick={() => setOnglet(e.onglets[0][0])}
+            style={{ fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "10px 4px", borderRadius: 12, cursor: "pointer",
+              border: `1px solid ${e.id === espace ? C.ambre : C.bordure}`, background: e.id === espace ? "linear-gradient(#3A3220, #2A2417)" : C.panneau,
+              color: e.id === espace ? C.ambreClair : C.papierSombre }}>
+            {e.libelle}
+          </button>
+        ))}
       </div>
-
-      <div style={{ display: "flex", gap: 7, overflowX: "auto", paddingBottom: 4, marginBottom: 14 }}>
-        {ongletBtn("sante", "🩺 Santé")}
-        {ongletBtn("depenses", "💶 Dépenses")}
-        {ongletBtn("stockage", "💾 Stockage")}
-        {ongletBtn("stats", "📊 Stats")}
-        {ongletBtn("mur", "🌐 Mur " + posts.length)}
-        {ongletBtn("idees", "💡 Idées " + idees.length)}
-        {ongletBtn("membres", "👥 Membres " + membresTri.length)}
-        {ongletBtn("avis", "😊 Avis " + avis.length)}
-        {ongletBtn("commentaires", "💬 Comm. " + coms.length)}
-        {ongletBtn("journal", "🐞 Journal")}
-        {ongletBtn("maintenance", "🧹 Maintenance")}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginBottom: 14 }}>
+        {espaceCourant.onglets.map(([id, libelle]) => puce(onglet === id, () => setOnglet(id), libelle, id))}
       </div>
 
       {message && (
-        <div style={{ fontFamily: sans, fontSize: 12.5, color: message.startsWith("✓") ? C.lichen : C.rouge, marginBottom: 12, padding: "9px 12px", background: C.panneau, borderRadius: 10, border: `1px solid ${C.bordure}` }}>
+        <div role="status" style={{ fontFamily: sans, fontSize: 12.5, color: message.startsWith("✓") ? C.lichen : C.rouge, marginBottom: 12, padding: "9px 12px", background: C.panneau, borderRadius: 10, border: `1px solid ${C.bordure}` }}>
           {message}
         </div>
       )}
@@ -7188,250 +7202,301 @@ function Administration({ onFermer }) {
       {onglet === "sante" && <AdminSante />}
       {onglet === "depenses" && <AdminDepenses />}
       {onglet === "stockage" && <AdminStockage />}
-      {!["sante", "depenses", "stockage"].includes(onglet) && etat === "chargement" && <Chargement />}
-      {!["sante", "depenses", "stockage"].includes(onglet) && etat === "echec" && <Erreur>Impossible de charger les données. Vérifie ta connexion.</Erreur>}
+      {onglet === "communaute" && <AdminCommunaute />}
+      {onglet === "mur" && <AdminMur occupe={occupe} setOccupe={setOccupe} dire={dire} />}
+      {onglet === "commentaires" && <AdminCommentaires occupe={occupe} setOccupe={setOccupe} dire={dire} />}
+      {onglet === "idees" && <AdminIdees occupe={occupe} setOccupe={setOccupe} dire={dire} />}
+      {onglet === "avis" && <AdminAvis occupe={occupe} setOccupe={setOccupe} dire={dire} />}
+      {onglet === "journal" && <AdminJournal dire={dire} />}
+      {onglet === "maintenance" && <AdminMaintenance dire={dire} />}
+    </div>
+  );
+}
 
-      {etat === "ok" && onglet === "stats" && (
-        <div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9, marginBottom: 12 }}>
-            {[["Trouvailles", posts.length, "🌐"], ["Espèces", especes.size, "🦋"], ["Membres", membresTri.length, "👥"], ["Idées", idees.length, "💡"]].map(([l, v, e]) => (
-              <div key={l} style={{ ...carte, display: "flex", alignItems: "center", gap: 11, padding: "13px 12px" }}>
-                <span style={{ fontSize: 22 }}>{e}</span>
-                <div>
-                  <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair, lineHeight: 1 }}>{v}</div>
-                  <div style={{ fontFamily: sans, fontSize: 11, textTransform: "uppercase", color: C.papierSombre, marginTop: 3 }}>{l}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ ...carte, marginBottom: 12 }}>
-            <div style={{ fontFamily: sans, fontSize: 11, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: C.lichen, marginBottom: 11 }}>Activité récente</div>
-            {[["7 derniers jours", posts7j + " trouvaille" + (posts7j > 1 ? "s" : "") + " · " + actifs7j + " membre" + (actifs7j > 1 ? "s" : "") + " actif" + (actifs7j > 1 ? "s" : "")],
-              ["30 derniers jours", posts30j + " trouvaille" + (posts30j > 1 ? "s" : "")],
-              ["Idées en attente", idesNonRealisees + " non réalisée" + (idesNonRealisees > 1 ? "s" : "")]].map(([l, v]) => (
-              <div key={l} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: `1px solid ${C.bordure}`, fontFamily: sans, fontSize: 12.5 }}>
-                <span style={{ color: C.papierSombre }}>{l}</span>
-                <span style={{ color: C.papier, fontWeight: 600 }}>{v}</span>
-              </div>
-            ))}
-          </div>
-          <Bouton onClick={recharger} style={{ width: "100%" }}>↻ Rafraîchir les données</Bouton>
-        </div>
-      )}
+// Enveloppe commune : chargement, erreur, barre « mis à jour », puis le contenu.
+function CadreModeration({ donnees, children }) {
+  const { etat, err, charger, enCours, maj } = donnees;
+  if (etat === "chargement") return <Chargement />;
+  if (etat === "echec") return <Erreur onReessayer={charger}>Chargement impossible ({err}).</Erreur>;
+  return (
+    <div style={{ display: "grid", gap: 10 }}>
+      <BarreMaj maj={maj} enCours={enCours} err={err} onRafraichir={() => charger()} />
+      {children}
+    </div>
+  );
+}
+// Supprime après confirmation, puis retire l'élément de la liste en cache.
+async function supprimerAdmin({ question, id, action, modifier, setOccupe, dire, succes }) {
+  if (!window.confirm(question + "\n\nCette action est irréversible.")) return;
+  setOccupe(id);
+  try {
+    await action();
+    modifier((l) => (l || []).filter((x) => x.id !== id));
+    dire("✓ " + succes);
+  } catch (e) { dire("❌ " + ((e && e.message) || "Échec")); }
+  setOccupe(null);
+}
 
-      {etat === "ok" && onglet === "mur" && (
-        <div style={{ display: "grid", gap: 9 }}>
-          {posts.length === 0 && <div style={{ ...carte, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>Aucune trouvaille sur le mur.</div>}
-          {posts.map((p) => (
-            <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 11, padding: "10px 12px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
-              {p.photo_url
-                ? <img src={p.photo_url} alt="" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 10, border: `1px solid ${C.bordure}`, flexShrink: 0 }} />
-                : <div style={{ width: 48, height: 48, borderRadius: 10, background: C.fond, border: `1px solid ${C.bordure}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🐛</div>}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 600, color: C.papier, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nomPost(p, "Non identifié")}</div>
-                <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2 }}>{p.auteur || "?"} · {new Date(p.created_at).toLocaleDateString("fr-FR")}</div>
+function AdminMur({ occupe, setOccupe, dire }) {
+  const donnees = useModeration("posts");
+  const posts = donnees.d || [];
+  return (
+    <CadreModeration donnees={donnees}>
+      <ListeModeration elements={posts} vide="Aucune trouvaille sur le mur."
+        filtre={(p) => [nomPost(p, ""), p.espece_sci, p.auteur, p.lieu, p.note].join(" ")}
+        rendu={(p) => (
+          <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 11, padding: "10px 12px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
+            {p.photo_url
+              ? <img src={p.photo_url} alt="" loading="lazy" decoding="async" width="48" height="48" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 10, border: `1px solid ${C.bordure}`, flexShrink: 0, background: C.fond }} />
+              : <div style={{ width: 48, height: 48, borderRadius: 10, background: C.fond, border: `1px solid ${C.bordure}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🐛</div>}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 600, color: C.papier, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nomPost(p, "Non identifié")}</div>
+              <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {p.auteur || "?"} · {new Date(p.created_at).toLocaleDateString("fr-FR")}{p.precision === "sensible" ? " · 🛡️ floutée" : ""}
               </div>
-              <button onClick={() => supprimerPost(p)} disabled={occupe === p.id}
-                style={{ flexShrink: 0, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "7px 11px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.rouge}`, background: "transparent", color: C.rouge, opacity: occupe === p.id ? 0.5 : 1 }}>
-                {occupe === p.id ? "…" : "🗑️"}
-              </button>
             </div>
-          ))}
-        </div>
-      )}
+            <button aria-label={"Supprimer " + nomPost(p, "cette trouvaille")} disabled={occupe === p.id} style={BOUTON_SUPPR_ADMIN(occupe === p.id)}
+              onClick={() => supprimerAdmin({ question: `Supprimer définitivement la trouvaille « ${nomPost(p, "?")} » de ${p.auteur || "?"} ?`, id: p.id,
+                action: () => supprimerPost(p), modifier: donnees.modifier, setOccupe, dire, succes: "Trouvaille supprimée." })}>
+              {occupe === p.id ? "…" : "🗑️"}
+            </button>
+          </div>
+        )} />
+    </CadreModeration>
+  );
+}
 
-      {etat === "ok" && onglet === "idees" && (
-        <div style={{ display: "grid", gap: 9 }}>
-          {idees.length === 0 && <div style={{ ...carte, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>Aucune idée proposée.</div>}
-          {idees.map((i) => (
-            <div key={i.id} style={{ padding: "11px 13px", borderRadius: 10, background: i.realisee ? "linear-gradient(#1C2318, #1C2318)" : C.panneau, border: `1px solid ${i.realisee ? "#3E5A2E" : C.bordure}` }}>
-              <div style={{ fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.5, marginBottom: 7 }}>{i.texte}</div>
+function AdminCommentaires({ occupe, setOccupe, dire }) {
+  const donnees = useModeration("commentaires");
+  const posts = useModeration("posts").d || [];
+  const coms = donnees.d || [];
+  return (
+    <CadreModeration donnees={donnees}>
+      <ListeModeration elements={coms} vide="Aucun commentaire pour l'instant."
+        filtre={(c) => [c.texte, c.auteur].join(" ")}
+        rendu={(c) => {
+          const post = posts.find((x) => x.id === c.post_id);
+          return (
+            <div key={c.id} style={{ padding: "11px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
+              <div style={{ fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.5, marginBottom: 7, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{c.texte}</div>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <span style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre }}>
-                  💡 {i.auteur || "?"} · {new Date(i.created_at).toLocaleDateString("fr-FR")}{i.realisee ? " · ✅ réalisée" : ""}
+                <span style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, minWidth: 0 }}>
+                  💬 {c.auteur || "?"} · {c.created_at ? new Date(c.created_at).toLocaleDateString("fr-FR") : ""}{post ? ` · sur « ${nomPost(post, "À identifier")} »` : ""}
                 </span>
-                <button onClick={() => supprimerIdee(i)} disabled={occupe === i.id}
-                  style={{ flexShrink: 0, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "5px 10px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.rouge}`, background: "transparent", color: C.rouge, opacity: occupe === i.id ? 0.5 : 1 }}>
-                  {occupe === i.id ? "…" : "🗑️"}
+                <button aria-label="Supprimer ce commentaire" disabled={occupe === c.id} style={BOUTON_SUPPR_ADMIN(occupe === c.id)}
+                  onClick={() => supprimerAdmin({ question: "Supprimer définitivement ce commentaire ?", id: c.id,
+                    action: () => supprimerCommentaire(c.id), modifier: donnees.modifier, setOccupe, dire, succes: "Commentaire supprimé." })}>
+                  {occupe === c.id ? "…" : "🗑️"}
                 </button>
               </div>
             </div>
+          );
+        }} />
+    </CadreModeration>
+  );
+}
+
+function AdminIdees({ occupe, setOccupe, dire }) {
+  const donnees = useModeration("idees");
+  const idees = donnees.d || [];
+  const [filtre, setFiltre] = useState("attente");
+  const visibles = filtre === "attente" ? idees.filter((i) => !i.realisee) : filtre === "realisees" ? idees.filter((i) => i.realisee) : idees;
+  return (
+    <CadreModeration donnees={donnees}>
+      <Segments petit valeur={filtre} onChange={setFiltre} options={[
+        ["attente", "En attente (" + idees.filter((i) => !i.realisee).length + ")"],
+        ["realisees", "Réalisées (" + idees.filter((i) => i.realisee).length + ")"],
+        ["toutes", "Toutes"],
+      ]} />
+      <ListeModeration elements={visibles} vide="Aucune idée ici."
+        filtre={(i) => [i.texte, i.auteur].join(" ")}
+        rendu={(i) => (
+          <div key={i.id} style={{ padding: "11px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${i.realisee ? "#3E5A2E" : C.bordure}` }}>
+            <div style={{ fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.5, marginBottom: 7, wordBreak: "break-word" }}>{i.texte}</div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre }}>
+                💡 {i.auteur || "?"} · {new Date(i.created_at).toLocaleDateString("fr-FR")}{i.realisee ? " · ✅ réalisée" : ""}
+              </span>
+              <button aria-label="Supprimer cette idée" disabled={occupe === i.id} style={BOUTON_SUPPR_ADMIN(occupe === i.id)}
+                onClick={() => supprimerAdmin({ question: "Supprimer définitivement cette idée ?", id: i.id,
+                  action: () => adminSupprimerIdee(i.id), modifier: donnees.modifier, setOccupe, dire, succes: "Idée supprimée." })}>
+                {occupe === i.id ? "…" : "🗑️"}
+              </button>
+            </div>
+          </div>
+        )} />
+    </CadreModeration>
+  );
+}
+
+function AdminAvis({ occupe, setOccupe, dire }) {
+  const donnees = useModeration("avis");
+  const avis = donnees.d || [];
+  const notes = avis.filter((a) => a.note > 0);
+  const moyenne = notes.length ? notes.reduce((t, a) => t + a.note, 0) / notes.length : 0;
+  const repartition = [5, 4, 3, 2, 1].map((k) => [k, notes.filter((a) => a.note === k).length]);
+  const maxRep = Math.max(1, ...repartition.map(([, n]) => n));
+  return (
+    <CadreModeration donnees={donnees}>
+      <div style={{ ...CARTE_ADMIN, display: "flex", alignItems: "center", gap: 16 }}>
+        <div style={{ textAlign: "center", flexShrink: 0 }}>
+          <div style={{ fontFamily: serif, fontSize: 30, fontWeight: 700, color: C.ambreClair, lineHeight: 1 }}>{moyenne ? moyenne.toFixed(1).replace(".", ",") : "—"}</div>
+          <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 3 }}>{notes.length} note{notes.length > 1 ? "s" : ""}</div>
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {repartition.map(([k, n]) => (
+            <div key={k} style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: sans, fontSize: 11.5, color: C.papierSombre, marginBottom: 3 }}>
+              <span style={{ width: 22 }}>{k} ★</span>
+              <div style={{ flex: 1, height: 6, borderRadius: 3, background: C.fond, overflow: "hidden" }}><div style={{ width: (n / maxRep) * 100 + "%", height: "100%", background: C.ambre }} /></div>
+              <span style={{ width: 18, textAlign: "right" }}>{n}</span>
+            </div>
           ))}
         </div>
-      )}
-
-      {etat === "ok" && onglet === "membres" && (
-        <div style={{ display: "grid", gap: 9 }}>
-          {membresTri.length === 0 && <div style={{ ...carte, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>Aucun membre actif.</div>}
-          {membresTri.map(([nom, n]) => {
-            const siens = posts.filter((p) => (p.auteur || "").trim() === nom);
-            const derniere = siens.reduce((max, p) => (new Date(p.created_at) > new Date(max.created_at) ? p : max), siens[0]);
-            const esp = new Set(siens.map(cleEspeceMur).filter(Boolean)).size;
-            return (
-              <div key={nom} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
-                <span style={{ fontSize: 22 }}>🐛</span>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontFamily: serif, fontSize: 16, fontWeight: 600, color: C.papier }}>{nom}</div>
-                  <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2 }}>
-                    {n} trouvaille{n > 1 ? "s" : ""} · {esp} espèce{esp > 1 ? "s" : ""} · vu le {new Date(derniere.created_at).toLocaleDateString("fr-FR")}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {etat === "ok" && onglet === "avis" && (
-        <div>
-          <div style={{ ...carte, display: "flex", alignItems: "center", gap: 14, marginBottom: 12 }}>
-            <div style={{ textAlign: "center", flexShrink: 0 }}>
-              <div style={{ fontFamily: serif, fontSize: 30, fontWeight: 700, color: C.ambreClair, lineHeight: 1 }}>{noteMoyenne ? noteMoyenne.toFixed(1) : "—"}</div>
-              <div style={{ fontFamily: sans, fontSize: 11, textTransform: "uppercase", color: C.papierSombre, marginTop: 3 }}>sur 5</div>
+      </div>
+      <ListeModeration elements={avis} vide="Aucun avis pour l'instant."
+        filtre={(a) => [a.commentaire, a.auteur].join(" ")}
+        rendu={(a) => (
+          <div key={a.id} style={{ padding: "11px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: a.commentaire ? 7 : 0 }}>
+              <Etoiles note={a.note} taille={15} />
+              <button aria-label="Supprimer cet avis" disabled={occupe === a.id} style={BOUTON_SUPPR_ADMIN(occupe === a.id)}
+                onClick={() => supprimerAdmin({ question: "Supprimer définitivement cet avis ?", id: a.id,
+                  action: () => adminSupprimerAvis(a.id), modifier: donnees.modifier, setOccupe, dire, succes: "Avis supprimé." })}>
+                {occupe === a.id ? "…" : "🗑️"}
+              </button>
             </div>
+            {a.commentaire && <div style={{ fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.5, marginBottom: 7, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{a.commentaire}</div>}
+            <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre }}>
+              {a.auteur === "Anonyme" ? "🕶️ Anonyme" : "😊 " + (a.auteur || "?")} · {a.created_at ? new Date(a.created_at).toLocaleDateString("fr-FR") : ""}
+            </div>
+          </div>
+        )} />
+    </CadreModeration>
+  );
+}
+
+// Communauté : l'ancien onglet « Stats » et la liste des membres, réunis.
+function AdminCommunaute() {
+  const donnees = useModeration("posts");
+  const posts = donnees.d || [];
+  const [tri, setTri] = useState("trouvailles");
+  const maintenant = Date.now();
+  const dans = (p, j) => maintenant - new Date(p.created_at).getTime() < j * 864e5;
+  const especes = new Set(posts.map(cleEspeceMur).filter(Boolean));
+  const membres = {};
+  posts.forEach((p) => {
+    const a = (p.auteur || "").trim(); if (!a) return;
+    const m = membres[a] || (membres[a] = { nom: a, n: 0, especes: new Set(), dernier: 0, n30: 0 });
+    m.n++; const k = cleEspeceMur(p); if (k) m.especes.add(k);
+    const t = new Date(p.created_at).getTime(); if (t > m.dernier) m.dernier = t;
+    if (dans(p, 30)) m.n30++;
+  });
+  const liste = Object.values(membres).sort((a, b) =>
+    tri === "recents" ? b.dernier - a.dernier : tri === "especes" ? b.especes.size - a.especes.size : b.n - a.n);
+  const actifs = (j) => new Set(posts.filter((p) => dans(p, j)).map((p) => p.auteur)).size;
+  const chiffres = [["Trouvailles", posts.length, "🌐"], ["Espèces", especes.size, "🦋"], ["Membres", liste.length, "👥"], ["Actifs 30 j", actifs(30), "🔥"]];
+  return (
+    <CadreModeration donnees={donnees}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+        {chiffres.map(([l, v, e]) => (
+          <div key={l} style={{ ...CARTE_ADMIN, display: "flex", alignItems: "center", gap: 11, padding: "13px 12px" }}>
+            <span style={{ fontSize: 22 }}>{e}</span>
+            <div>
+              <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair, lineHeight: 1 }}>{v}</div>
+              <div style={{ fontFamily: sans, fontSize: 11, textTransform: "uppercase", color: C.papierSombre, marginTop: 3 }}>{l}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Activité</div>
+        {[["7 derniers jours", posts.filter((p) => dans(p, 7)).length + " trouvailles · " + actifs(7) + " membres actifs"],
+          ["30 derniers jours", posts.filter((p) => dans(p, 30)).length + " trouvailles · " + actifs(30) + " membres actifs"],
+          ["Positions floutées (espèces protégées)", posts.filter((p) => p.precision === "sensible").length]].map(([l, v]) => (
+          <div key={l} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: `1px solid ${C.bordure}`, fontFamily: sans, fontSize: 12.5 }}>
+            <span style={{ color: C.papierSombre }}>{l}</span><span style={{ color: C.papier, fontWeight: 600, textAlign: "right" }}>{v}</span>
+          </div>
+        ))}
+        <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 6 }}>Calculé sur les 300 dernières trouvailles du mur.</div>
+      </div>
+      <Segments petit valeur={tri} onChange={setTri} options={[["trouvailles", "Trouvailles"], ["especes", "Espèces"], ["recents", "Récents"]]} />
+      <ListeModeration elements={liste} vide="Aucun membre actif." filtre={(m) => m.nom}
+        rendu={(m) => (
+          <div key={m.nom} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
+            <span style={{ fontSize: 22 }}>🐛</span>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <Etoiles note={Math.round(noteMoyenne)} taille={18} />
-              <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 5 }}>
-                {avisAvecNote.length} avis noté{avisAvecNote.length > 1 ? "s" : ""}{avis.length > avisAvecNote.length ? ` · ${avis.length - avisAvecNote.length} sans note` : ""}
+              <div style={{ fontFamily: serif, fontSize: 16, fontWeight: 600, color: C.papier }}>{m.nom}</div>
+              <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2 }}>
+                {m.n} trouvaille{m.n > 1 ? "s" : ""} · {m.especes.size} espèce{m.especes.size > 1 ? "s" : ""} · vu {ilYa(new Date(m.dernier).toISOString())}{m.n30 ? " · " + m.n30 + " ce mois" : ""}
               </div>
             </div>
           </div>
-          <div style={{ display: "grid", gap: 9 }}>
-            {avis.length === 0 && <div style={{ ...carte, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>Aucun avis pour l'instant.</div>}
-            {avis.map((a) => (
-              <div key={a.id} style={{ padding: "11px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: a.commentaire ? 7 : 0 }}>
-                  <Etoiles note={a.note} taille={15} />
-                  <button onClick={() => supprimerUnAvis(a)} disabled={occupe === a.id}
-                    style={{ flexShrink: 0, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "5px 10px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.rouge}`, background: "transparent", color: C.rouge, opacity: occupe === a.id ? 0.5 : 1 }}>
-                    {occupe === a.id ? "…" : "🗑️"}
-                  </button>
-                </div>
-                {a.commentaire && <div style={{ fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.5, marginBottom: 7, whiteSpace: "pre-wrap" }}>{a.commentaire}</div>}
-                <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre }}>
-                  {a.auteur === "Anonyme" ? "🕶️ Anonyme" : "😊 " + (a.auteur || "?")} · {a.created_at ? new Date(a.created_at).toLocaleDateString("fr-FR") : ""}
-                </div>
-              </div>
-            ))}
-          </div>
+        )} />
+    </CadreModeration>
+  );
+}
+
+function AdminJournal({ dire }) {
+  const [erreurs, setErreurs] = useState(() => lireJournalErreurs());
+  return (
+    <div style={{ display: "grid", gap: 10 }}>
+      <div style={{ ...CARTE_ADMIN, fontFamily: sans, fontSize: 12.5, color: C.papierSombre, lineHeight: 1.5 }}>
+        Les {JOURNAL_MAX} dernières erreurs techniques rencontrées <b style={{ color: C.papier }}>sur cet appareil</b>. Elles ne sont pas envoyées sur le serveur.
+        Pour l'état du service lui-même, voir Pilotage › Santé.
+      </div>
+      {erreurs.length === 0 && <div style={{ ...CARTE_ADMIN, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>✓ Aucune erreur enregistrée.</div>}
+      {erreurs.length > 0 && (
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => { try { navigator.clipboard.writeText(erreurs.map((e) => `${e.q} [${e.v}] ${e.ou} — ${e.msg}${e.code ? " (" + e.code + ")" : ""}`).join("\n")); dire("✓ Journal copié."); } catch { dire("❌ Copie impossible"); } }}
+            style={{ flex: 1, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "8px 10px", borderRadius: 10, border: `1px solid ${C.bordure}`, background: C.panneauClair, color: C.papier, cursor: "pointer" }}>📋 Copier</button>
+          <button onClick={() => { if (window.confirm("Vider le journal d'erreurs ?")) { viderJournalErreurs(); setErreurs([]); dire("✓ Journal vidé."); } }}
+            style={{ flex: 1, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "8px 10px", borderRadius: 10, border: `1px solid ${C.rouge}`, background: "transparent", color: C.rouge, cursor: "pointer" }}>🗑️ Vider</button>
         </div>
       )}
-
-      {etat === "ok" && onglet === "commentaires" && (
-        <div style={{ display: "grid", gap: 9 }}>
-          {coms.length === 0 && <div style={{ ...carte, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>Aucun commentaire pour l'instant.</div>}
-          {coms.map((c) => {
-            const post = posts.find((x) => x.id === c.post_id);
-            return (
-              <div key={c.id} style={{ padding: "11px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
-                <div style={{ fontFamily: sans, fontSize: 14, color: C.papier, lineHeight: 1.5, marginBottom: 7, whiteSpace: "pre-wrap" }}>{c.texte}</div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <span style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre }}>
-                    💬 {c.auteur || "?"} · {c.created_at ? new Date(c.created_at).toLocaleDateString("fr-FR") : ""}{post ? ` · sur « ${nomPost(post, "À identifier")} »` : ""}
-                  </span>
-                  <button onClick={() => supprimerUnCommentaire(c)} disabled={occupe === c.id}
-                    style={{ flexShrink: 0, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "5px 10px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.rouge}`, background: "transparent", color: C.rouge, opacity: occupe === c.id ? 0.5 : 1 }}>
-                    {occupe === c.id ? "…" : "🗑️"}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+      {erreurs.map((e, i) => (
+        <div key={i} style={{ padding: "10px 12px", background: C.panneau, borderLeft: "4px solid #B5654A", border: `1px solid ${C.bordure}`, borderRadius: 10 }}>
+          <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papier, lineHeight: 1.45, wordBreak: "break-word" }}>{e.msg}</div>
+          <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 4 }}>
+            <b style={{ color: C.ambreClair }}>{e.ou}</b>{e.code ? ` · code ${e.code}` : ""}{e.v ? ` · ${e.v}` : ""} · {e.q ? new Date(e.q).toLocaleString("fr-FR") : ""}
+          </div>
+          {e.info && <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 2, fontStyle: "italic" }}>{e.info}</div>}
         </div>
-      )}
+      ))}
+    </div>
+  );
+}
 
-      {etat === "ok" && onglet === "journal" && (() => {
-        const erreurs = lireJournalErreurs();
-        return (
-          <div>
-            <div style={{ ...carte, marginBottom: 12 }}>
-              <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, lineHeight: 1.5 }}>
-                Les {JOURNAL_MAX} dernières erreurs techniques rencontrées <b style={{ color: C.papier }}>sur cet appareil</b>.
-                Elles ne sont pas envoyées sur le serveur. Utile quand quelque chose « ne marche pas » :
-                la cause réelle (message de Supabase, réseau…) est conservée telle quelle.
-              </div>
-            </div>
-            {erreurs.length === 0 && (
-              <div style={{ ...carte, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>
-                ✓ Aucune erreur enregistrée. Tout va bien !
-              </div>
-            )}
-            {erreurs.length > 0 && (
-              <div style={{ marginBottom: 12, display: "flex", gap: 8 }}>
-                <button onClick={() => { try { navigator.clipboard.writeText(erreurs.map((e) => `${e.q} [${e.v}] ${e.ou} — ${e.msg}${e.code ? " (" + e.code + ")" : ""}`).join("\n")); setMessage("✓ Journal copié — tu peux le coller dans une discussion."); setTimeout(() => setMessage(""), 3500); } catch { setMessage("❌ Copie impossible"); } }}
-                  style={{ flex: 1, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "8px 10px", borderRadius: 10, border: `1px solid ${C.bordure}`, background: C.panneauClair, color: C.papier, cursor: "pointer" }}>📋 Copier</button>
-                <button onClick={() => { if (window.confirm("Vider le journal d'erreurs ?")) { viderJournalErreurs(); setMessage("✓ Journal vidé."); setTimeout(() => setMessage(""), 2500); setOnglet("maintenance"); setTimeout(() => setOnglet("journal"), 30); } }}
-                  style={{ flex: 1, fontFamily: sans, fontSize: 12.5, fontWeight: 700, padding: "8px 10px", borderRadius: 10, border: `1px solid ${C.rouge}`, background: "transparent", color: C.rouge, cursor: "pointer" }}>🗑️ Vider</button>
-              </div>
-            )}
-            {erreurs.map((e, i) => (
-              <div key={i} style={{ padding: "10px 12px", marginBottom: 7, background: C.panneau, borderLeft: "4px solid #B5654A", border: `1px solid ${C.bordure}`, borderRadius: 10 }}>
-                <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papier, lineHeight: 1.45, wordBreak: "break-word" }}>{e.msg}</div>
-                <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 4 }}>
-                  <b style={{ color: C.ambreClair }}>{e.ou}</b>
-                  {e.code ? ` · code ${e.code}` : ""}
-                  {e.v ? ` · ${e.v}` : ""}
-                  {" · "}{e.q ? new Date(e.q).toLocaleString("fr-FR") : ""}
-                </div>
-                {e.info && <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 2, fontStyle: "italic" }}>{e.info}</div>}
-              </div>
-            ))}
-          </div>
-        );
-      })()}
-
-      {etat === "ok" && onglet === "maintenance" && (
-        <div style={{ display: "grid", gap: 11 }}>
-          <div style={{ ...carte }}>
-            <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 700, color: C.papier, marginBottom: 4 }}>♻️ Vider les caches de rareté</div>
-            <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginBottom: 11, lineHeight: 1.5 }}>
-              Force le recalcul des raretés (iNaturalist) au prochain affichage. Utile si les seuils ont changé.
-            </div>
-            <Bouton onClick={() => {
-              let n = 0;
-              try {
-                Object.keys(localStorage).forEach((k) => { if (k.startsWith("biodex:rarete:")) { localStorage.removeItem(k); n++; } });
-              } catch {}
-              setMessage(`✓ ${n} rareté(s) purgée(s) — elles se recalculeront.`);
-              setTimeout(() => setMessage(""), 3500);
-            }} style={{ width: "100%" }}>Vider le cache des raretés</Bouton>
-          </div>
-
-          <div style={{ ...carte }}>
-            <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 700, color: C.papier, marginBottom: 4 }}>🎉 Réinitialiser les célébrations</div>
-            <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginBottom: 11, lineHeight: 1.5 }}>
-              Permet de re-tester les animations de réussite (défis, missions, paliers).
-            </div>
-            <Bouton onClick={() => {
-              let n = 0;
-              try {
-                Object.keys(localStorage).forEach((k) => {
-                  if (k.startsWith("biodex_defis_fetes_") || k.startsWith("biodex_mission_fetee_") || k.startsWith("biodex_refuge_palier_")) { localStorage.removeItem(k); n++; }
-                });
-              } catch {}
-              setMessage(`✓ ${n} marqueur(s) effacé(s).`);
-              setTimeout(() => setMessage(""), 3500);
-            }} style={{ width: "100%" }}>Réinitialiser</Bouton>
-          </div>
-
-          <div style={{ ...carte }}>
-            <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 700, color: C.papier, marginBottom: 4 }}>🔄 Forcer la mise à jour de l'appli</div>
-            <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginBottom: 11, lineHeight: 1.5 }}>
-              Vide le cache du Service Worker et recharge. Utile si une nouvelle version ne s'installe pas.
-            </div>
-            <Bouton onClick={async () => {
-              try {
-                if ("caches" in window) { const cles = await caches.keys(); await Promise.all(cles.map((c) => caches.delete(c))); }
-                if (navigator.serviceWorker) {
-                  const regs = await navigator.serviceWorker.getRegistrations();
-                  await Promise.all(regs.map((r) => r.unregister()));
-                }
-                window.location.reload(true);
-              } catch { setMessage("❌ Échec du rechargement forcé."); }
-            }} style={{ width: "100%" }}>Vider le cache et recharger</Bouton>
-          </div>
-        </div>
-      )}
+function AdminMaintenance({ dire }) {
+  const outil = (titre, texte, bouton, action) => (
+    <div style={CARTE_ADMIN}>
+      <div style={{ fontFamily: sans, fontSize: 14, fontWeight: 700, color: C.papier, marginBottom: 4 }}>{titre}</div>
+      <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginBottom: 11, lineHeight: 1.5 }}>{texte}</div>
+      <Bouton onClick={action} style={{ width: "100%" }}>{bouton}</Bouton>
+    </div>
+  );
+  const purger = (test) => { let n = 0; try { Object.keys(localStorage).forEach((k) => { if (test(k)) { localStorage.removeItem(k); n++; } }); } catch {} return n; };
+  return (
+    <div style={{ display: "grid", gap: 11 }}>
+      {outil("♻️ Vider les caches de rareté", "Force le recalcul des raretés (iNaturalist) au prochain affichage. Utile si les seuils ont changé.", "Vider le cache des raretés",
+        () => dire(`✓ ${purger((k) => k.startsWith("biodex:rarete:"))} rareté(s) purgée(s).`))}
+      {outil("🎉 Réinitialiser les célébrations", "Permet de re-tester les animations de réussite (défis, missions, paliers).", "Réinitialiser",
+        () => dire(`✓ ${purger((k) => k.startsWith("biodex_defis_fetes_") || k.startsWith("biodex_mission_fetee_") || k.startsWith("biodex_refuge_palier_"))} marqueur(s) effacé(s).`))}
+      {outil("🔄 Vider le cache des données admin", "Recharge depuis le serveur toutes les données de l'administration (santé, dépenses, modération…).", "Vider",
+        () => { Object.keys(_cacheAdmin).forEach((k) => delete _cacheAdmin[k]); dire("✓ Cache admin vidé : les onglets se rechargeront."); })}
+      {outil("⬆️ Forcer la mise à jour de l'appli", "Vide le cache du Service Worker et recharge. Utile si une nouvelle version ne s'installe pas.", "Vider le cache et recharger",
+        async () => {
+          try {
+            if ("caches" in window) { const cles = await caches.keys(); await Promise.all(cles.map((c) => caches.delete(c))); }
+            if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map((r) => r.unregister())); }
+            window.location.reload();
+          } catch { dire("❌ Échec du rechargement forcé."); }
+        })}
+      <div style={{ ...CARTE_ADMIN, fontFamily: sans, fontSize: 12, color: C.papierSombre, lineHeight: 1.6 }}>
+        <b style={{ color: C.papier }}>Liens utiles</b><br />
+        · <a href="./etat.html" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>Page d'état publique ↗</a><br />
+        · <a href="./decouvrir.html" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>Présentation</a>, <a href="./guide-animateur.html" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>guide de l'animateur</a>, <a href="./affiche.html" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>affiche QR</a><br />
+        · <a href="https://supabase.com/dashboard/project/vnoagcaaeqzwnfylmqvn" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>Supabase ↗</a> · <a href="https://app.netlify.com/projects/lucanus" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>Netlify ↗</a> · <a href="https://console.anthropic.com" target="_blank" rel="noopener" style={{ color: C.ambreClair }}>Console Claude ↗</a>
+      </div>
     </div>
   );
 }
