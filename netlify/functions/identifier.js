@@ -189,6 +189,7 @@ async function compterIdentification(jeton) {
       headers: { "Content-Type": "application/json", apikey: SB_PUBLIQUE, Authorization: "Bearer " + jeton },
       body: JSON.stringify({ p_max: LIMITE_JOUR }),
     });
+    if (r.status === 401 || r.status === 403) return { autorise: true, sans: "jeton_invalide" };
     if (!r.ok) { console.error("limite: réponse", r.status); return { autorise: true, sans: "erreur" }; }
     return await r.json();
   } catch (e) {
@@ -201,13 +202,17 @@ async function compterIdentification(jeton) {
 // Garde-fou léger (anti-accident, pas anti-attaque déterminée) : limite par IP.
 // Stockage en mémoire de l'instance ; se réinitialise quand la fonction "dort". Suffisant pour un cercle privé.
 const FENETRE_MS = 60 * 60 * 1000; // 1 heure
-const MAX_PAR_FENETRE = 40;        // 40 appels/heure/IP — large pour un usage normal, bloque les boucles accidentelles
+// v2.26 — Deux seuils. Sur le wifi d'une école ou d'un centre, tout un groupe partage la
+// même adresse IP : 40 appels/heure bloquaient une sortie entière. Les demandes qui portent
+// une identité reconnue sont déjà limitées par personne (40/jour) : seuil large pour elles.
+const MAX_PAR_FENETRE = 40;          // sans identité reconnue (ancienne appli, curl…)
+const MAX_PAR_FENETRE_IDENTIFIE = 800; // avec identité : ~30 personnes x 25 photos en 1 h
 const _appels = new Map();         // ip -> [timestamps]
 
-function limiteAtteinte(ip) {
+function limiteAtteinte(ip, max = MAX_PAR_FENETRE) {
   const maintenant = Date.now();
   const recents = (_appels.get(ip) || []).filter((t) => maintenant - t < FENETRE_MS);
-  if (recents.length >= MAX_PAR_FENETRE) { _appels.set(ip, recents); return true; }
+  if (recents.length >= max) { _appels.set(ip, recents); return true; }
   recents.push(maintenant);
   _appels.set(ip, recents);
   return false;
@@ -243,12 +248,6 @@ exports.handler = async (event) => {
     return { statusCode: 405, headers: enTetes, body: JSON.stringify({ erreur: "Méthode non autorisée" }) };
   }
 
-  // Limite par IP (garde-fou léger)
-  const ip = (event.headers && (event.headers["x-nf-client-connection-ip"] || event.headers["client-ip"] || event.headers["x-forwarded-for"])) || "inconnue";
-  if (limiteAtteinte(String(ip).split(",")[0].trim())) {
-    return { statusCode: 429, headers: enTetes, body: JSON.stringify({ erreur: "Trop de demandes d'affilée. Patiente un moment avant de réessayer." }) };
-  }
-
   const cle = process.env.ANTHROPIC_API_KEY;
   if (!cle) {
     return { statusCode: 500, headers: enTetes, body: JSON.stringify({ erreur: "Clé API non configurée sur le serveur." }) };
@@ -260,18 +259,28 @@ exports.handler = async (event) => {
 
   const mode = corps.mode || "identification";
 
+  // Identité de l'appli (jeton Supabase), vérifiée par la base pour les identifications.
+  const auth = (event.headers && (event.headers.authorization || event.headers.Authorization)) || "";
+  const jeton = /^Bearer\s+\S{20,4000}$/i.test(auth) ? auth.replace(/^Bearer\s+/i, "") : "";
+  let identifie = Boolean(jeton);
+
   // Limite quotidienne : seules les demandes d'identification (photo, affinage) comptent ;
   // fiches et cartes suivent une identification déjà faite.
   if (mode !== "fiche" && mode !== "carte") {
-    const auth = (event.headers && (event.headers.authorization || event.headers.Authorization)) || "";
-    const jeton = /^Bearer\s+\S{20,4000}$/i.test(auth) ? auth.replace(/^Bearer\s+/i, "") : "";
     const quota = await compterIdentification(jeton);
+    if (quota && (quota.sans === "jeton" || quota.sans === "jeton_invalide")) identifie = false;
     if (quota && quota.autorise === false && quota.raison === "limite") {
       return { statusCode: 429, headers: enTetes, body: JSON.stringify({
         erreur: `Tu as fait ${quota.max} identifications aujourd'hui : c'est le maximum par jour, pour que l'enveloppe commune dure tout le mois. Ça repart demain ! Tes photos restent dans ta collection en attendant.`,
         limite_jour: true,
       }) };
     }
+  }
+
+  // Limite par IP (garde-fou léger contre les boucles), large pour les identités reconnues.
+  const ip = (event.headers && (event.headers["x-nf-client-connection-ip"] || event.headers["client-ip"] || event.headers["x-forwarded-for"])) || "inconnue";
+  if (limiteAtteinte(String(ip).split(",")[0].trim(), identifie ? MAX_PAR_FENETRE_IDENTIFIE : MAX_PAR_FENETRE)) {
+    return { statusCode: 429, headers: enTetes, body: JSON.stringify({ erreur: "Trop de demandes d'affilée. Patiente un moment avant de réessayer." }) };
   }
 
   // Contexte fourni par l'observateur (aide l'identification)
