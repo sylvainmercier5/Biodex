@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.26";
+const VERSION = "v2.27";
 // v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
@@ -2436,7 +2436,7 @@ function MiniSaison({ parMois }) {
 async function chargerMur(limite = 50) {
   const sb = clientSupabase();
   if (!sb) throw new Error("Mur non configuré");
-  const { data, error } = await avecDelai(sb.from("posts").select("id, auteur, espece, espece_sci, confiance, lieu, lat, lon, precision, photo_url, note, created_at, date_obs, owner_id").order("created_at", { ascending: false }).limit(limite), 15000, "chargerMur");
+  const { data, error } = await avecDelai(sb.from("posts").select("id, auteur, espece, espece_sci, confiance, lieu, lat, lon, precision, photo_url, note, created_at, date_obs, owner_id, statut_validation").order("created_at", { ascending: false }).limit(limite), 15000, "chargerMur");
   if (error) throw erreurSupabase("chargerMur", error, "Lecture du mur impossible");
   return data || [];
 }
@@ -2823,6 +2823,10 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.27", date: "2026-12", items: [
+    "✅ Les identifications du mur peuvent maintenant être vérifiées par un relecteur : un badge « Identification vérifiée » ou « corrigée » apparaît sur la trouvaille.",
+    "🛡️ Administration : file « À valider » (doutes en premier, correction avec suggestions iNaturalist), qualité des données, communauté sur tout l'historique, export CSV pour la science, pastille d'alerte dans le menu.",
+  ] },
   { v: "2.26", date: "2026-12", items: [
     "🛡️ Administration remaniée : trois espaces (Pilotage, Modération, Outils), données chargées seulement quand on en a besoin et gardées une minute, recherche et pagination dans la modération, photos chargées au fil du défilement.",
   ] },
@@ -6812,7 +6816,7 @@ const tailleAdmin = (o) => {
 // une actualisation (pas d'écran de chargement qui clignote).
 const _cacheAdmin = {};
 const FRAICHEUR_ADMIN_MS = 60000;
-function useDonneesAdmin(cle, lire, auto) {
+function useDonneesAdmin(cle, lire, auto, actif = true) {
   const c = _cacheAdmin[cle];
   const [d, setD] = useState(c ? c.d : null);
   const [etat, setEtat] = useState(c ? "ok" : "chargement");
@@ -6835,24 +6839,25 @@ function useDonneesAdmin(cle, lire, auto) {
   };
   useEffect(() => {
     vivant.current = true;
+    if (!actif) return () => { vivant.current = false; };
     const cc = _cacheAdmin[cle];
     if (!cc || Date.now() - cc.t > FRAICHEUR_ADMIN_MS) charger();
     let id = null;
     if (auto) id = setInterval(() => { if (document.visibilityState === "visible") charger(); }, auto);
     return () => { vivant.current = false; if (id) clearInterval(id); };
-  }, [cle]);
+  }, [cle, actif]);
   // Mise à jour locale (après une suppression), sans repasser par le serveur.
   const modifier = (f) => setD((x) => { const n = f(x); if (_cacheAdmin[cle]) _cacheAdmin[cle].d = n; return n; });
   return { d, etat, err, charger, enCours, maj, modifier };
 }
-function useAdminRpc(nom, auto) {
+function useAdminRpc(nom, auto, actif = true) {
   return useDonneesAdmin("rpc:" + nom, async () => {
     const sb = clientSupabase();
     if (!sb) throw new Error("Service non configuré");
     const { data, error } = await avecDelai(sb.rpc(nom), 15000, nom);
     if (error) throw error;
     return data;
-  }, auto);
+  }, auto, actif);
 }
 // Bandeau « mis à jour il y a… » + actualiser, en tête de chaque onglet.
 function BarreMaj({ maj, enCours, onRafraichir, err }) {
@@ -7107,9 +7112,9 @@ function AdminStockage() {
 //   • Modération : recherche, 30 éléments à la fois, photos chargées au fil du défilement
 //     (avant : 300 photos pleine taille téléchargées dès l'ouverture de l'onglet Mur).
 const ESPACES_ADMIN = [
-  { id: "pilotage", libelle: "📈 Pilotage", onglets: [["sante", "🩺 Santé"], ["depenses", "💶 Dépenses"], ["stockage", "💾 Stockage"], ["communaute", "👥 Communauté"]] },
-  { id: "moderation", libelle: "🛡️ Modération", onglets: [["mur", "🌐 Mur"], ["commentaires", "💬 Commentaires"], ["idees", "💡 Idées"], ["avis", "😊 Avis"]] },
-  { id: "outils", libelle: "🧰 Outils", onglets: [["journal", "🐞 Journal"], ["maintenance", "🧹 Maintenance"]] },
+  { id: "pilotage", libelle: "📈 Pilotage", onglets: [["sante", "🩺 Santé"], ["qualite", "🔬 Qualité"], ["communaute", "👥 Communauté"], ["depenses", "💶 Dépenses"], ["stockage", "💾 Stockage"]] },
+  { id: "moderation", libelle: "🛡️ Modération", onglets: [["valider", "🔎 À valider"], ["mur", "🌐 Mur"], ["commentaires", "💬 Commentaires"], ["idees", "💡 Idées"], ["avis", "😊 Avis"]] },
+  { id: "outils", libelle: "🧰 Outils", onglets: [["export", "📤 Export"], ["journal", "🐞 Journal"], ["maintenance", "🧹 Maintenance"]] },
 ];
 const PAR_PAGE_ADMIN = 30;
 
@@ -7173,6 +7178,9 @@ function Administration({ onFermer }) {
     </button>
   );
   const espaceCourant = ESPACES_ADMIN.find((e) => e.id === espace);
+  // Pastilles : pannes sur Pilotage, trouvailles contestées (doute) sur Modération.
+  const alertes = useAdminRpc("admin_alertes", 60000).d || {};
+  const pastilles = { pilotage: (alertes.pannes || 0) + (alertes.surveillance_arretee ? 1 : 0), moderation: alertes.doutes || 0 };
 
   return (
     <div style={{ padding: 16, maxWidth: 560, margin: "0 auto" }}>
@@ -7186,6 +7194,7 @@ function Administration({ onFermer }) {
               border: `1px solid ${e.id === espace ? C.ambre : C.bordure}`, background: e.id === espace ? "linear-gradient(#3A3220, #2A2417)" : C.panneau,
               color: e.id === espace ? C.ambreClair : C.papierSombre }}>
             {e.libelle}
+            {pastilles[e.id] > 0 && <span style={{ marginLeft: 5, display: "inline-block", minWidth: 16, height: 16, lineHeight: "16px", padding: "0 4px", borderRadius: 9, background: C.rouge, color: "#fff", fontSize: 10.5, fontWeight: 800, boxSizing: "border-box" }}>{pastilles[e.id] > 99 ? "99+" : pastilles[e.id]}</span>}
           </button>
         ))}
       </div>
@@ -7200,6 +7209,9 @@ function Administration({ onFermer }) {
       )}
 
       {onglet === "sante" && <AdminSante />}
+      {onglet === "qualite" && <AdminQualite allerA={setOnglet} />}
+      {onglet === "valider" && <AdminValidation dire={dire} />}
+      {onglet === "export" && <AdminExport dire={dire} />}
       {onglet === "depenses" && <AdminDepenses />}
       {onglet === "stockage" && <AdminStockage />}
       {onglet === "communaute" && <AdminCommunaute />}
@@ -7375,64 +7387,388 @@ function AdminAvis({ occupe, setOccupe, dire }) {
   );
 }
 
-// Communauté : l'ancien onglet « Stats » et la liste des membres, réunis.
-function AdminCommunaute() {
-  const donnees = useModeration("posts");
-  const posts = donnees.d || [];
-  const [tri, setTri] = useState("trouvailles");
-  const maintenant = Date.now();
-  const dans = (p, j) => maintenant - new Date(p.created_at).getTime() < j * 864e5;
-  const especes = new Set(posts.map(cleEspeceMur).filter(Boolean));
-  const membres = {};
-  posts.forEach((p) => {
-    const a = (p.auteur || "").trim(); if (!a) return;
-    const m = membres[a] || (membres[a] = { nom: a, n: 0, especes: new Set(), dernier: 0, n30: 0 });
-    m.n++; const k = cleEspeceMur(p); if (k) m.especes.add(k);
-    const t = new Date(p.created_at).getTime(); if (t > m.dernier) m.dernier = t;
-    if (dans(p, 30)) m.n30++;
-  });
-  const liste = Object.values(membres).sort((a, b) =>
-    tri === "recents" ? b.dernier - a.dernier : tri === "especes" ? b.especes.size - a.especes.size : b.n - a.n);
-  const actifs = (j) => new Set(posts.filter((p) => dans(p, j)).map((p) => p.auteur)).size;
-  const chiffres = [["Trouvailles", posts.length, "🌐"], ["Espèces", especes.size, "🦋"], ["Membres", liste.length, "👥"], ["Actifs 30 j", actifs(30), "🔥"]];
+// ── v2.27 — Validation, qualité des données, communauté (serveur), export ──
+
+const STATUTS_VALIDATION = {
+  non_verifie: { libelle: "Non vérifiée", ico: "⏳", couleur: "#A8A48F" },
+  valide: { libelle: "Validée", ico: "✅", couleur: "#94A97B" },
+  corrige: { libelle: "Corrigée", ico: "✏️", couleur: "#94A97B" },
+  douteux: { libelle: "Douteuse", ico: "🤔", couleur: "#C9A24B" },
+  rejete: { libelle: "Rejetée", ico: "🚫", couleur: "#C06A42" },
+};
+const RAISONS_VALIDATION = {
+  doute: "🤔 Doute exprimé",
+  sans_espece: "❓ Sans espèce",
+  pas_espece: "🔼 Pas jusqu'à l'espèce",
+  confiance_faible: "📉 Confiance faible",
+};
+// Après une validation, les chiffres qui en dépendent doivent être relus.
+function invaliderCacheValidation() {
+  ["rpc:admin_qualite", "rpc:admin_alertes", "rpc:admin_communaute", "modo:posts"].forEach((k) => { delete _cacheAdmin[k]; });
+  Object.keys(_cacheAdmin).forEach((k) => { if (k.startsWith("valid:")) delete _cacheAdmin[k]; });
+}
+async function rpcAdmin(nom, args) {
+  const sb = clientSupabase();
+  if (!sb) throw new Error("Service non configuré");
+  const { data, error } = await avecDelai(sb.rpc(nom, args || {}), 20000, nom);
+  if (error) throw error;
+  return data;
+}
+
+// Champ de correction : nom scientifique avec suggestions iNaturalist.
+function CorrectionEspece({ initial, onValider, onAnnuler, enCours }) {
+  const [nom, setNom] = useState(initial.espece || "");
+  const [sci, setSci] = useState(initial.espece_sci || "");
+  const [sugg, setSugg] = useState([]);
+  useEffect(() => {
+    const t = (sci || nom).trim();
+    if (t.length < 3) { setSugg([]); return; }
+    const ctrl = new AbortController();
+    const minuteur = setTimeout(() => { chercherTaxons(t, ctrl.signal).then((l) => setSugg(l.slice(0, 5))).catch(() => {}); }, 350);
+    return () => { clearTimeout(minuteur); ctrl.abort(); };
+  }, [sci, nom]);
+  const champ = { width: "100%", boxSizing: "border-box", fontFamily: sans, fontSize: 14, padding: "9px 11px", borderRadius: 9, border: `1px solid ${C.bordure}`, background: C.fond, color: C.papier };
   return (
-    <CadreModeration donnees={donnees}>
+    <div style={{ display: "grid", gap: 7, marginTop: 9, padding: 10, borderRadius: 10, background: C.panneauClair }}>
+      <input value={sci} onChange={(e) => setSci(e.target.value)} placeholder="Nom scientifique (ex. Coccinella septempunctata)" style={{ ...champ, fontStyle: "italic" }} />
+      <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="Nom français" style={champ} />
+      {sugg.length > 0 && (
+        <div style={{ display: "grid", gap: 4 }}>
+          {sugg.map((t) => (
+            <button key={t.id} onClick={() => { setSci(t.sci); if (t.commun) setNom(t.commun.charAt(0).toUpperCase() + t.commun.slice(1)); setSugg([]); }}
+              style={{ textAlign: "left", fontFamily: sans, fontSize: 12.5, padding: "6px 9px", borderRadius: 8, border: `1px solid ${C.bordure}`, background: C.panneau, color: C.papier, cursor: "pointer" }}>
+              <i>{t.sci}</i>{t.commun ? " · " + t.commun : ""} <span style={{ color: C.papierSombre }}>({t.rang})</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 7 }}>
+        <Bouton variante="primaire" disabled={enCours || !(sci.trim() || nom.trim())} onClick={() => onValider(nom.trim(), sci.trim())} style={{ flex: 1 }}>{enCours ? "…" : "Enregistrer la correction"}</Bouton>
+        <Bouton onClick={onAnnuler} style={{ flexShrink: 0 }}>Annuler</Bouton>
+      </div>
+    </div>
+  );
+}
+
+function CarteValidation({ p, mode, onTraitee, dire }) {
+  const [corriger, setCorriger] = useState(false);
+  const [enCours, setEnCours] = useState(false);
+  const [grand, setGrand] = useState(false);
+  const statut = STATUTS_VALIDATION[p.statut_validation] || STATUTS_VALIDATION.non_verifie;
+  const agir = async (st, espece, sci) => {
+    setEnCours(true);
+    try {
+      const r = await rpcAdmin("admin_valider", { p_id: p.id, p_statut: st, p_espece: espece || null, p_espece_sci: sci || null });
+      if (!r || !r.ok) throw new Error((r && r.raison) || "refusé");
+      invaliderCacheValidation();
+      dire("✓ " + (STATUTS_VALIDATION[st] || {}).ico + " " + nomPost(p, "Trouvaille") + " : " + (st === "non_verifie" ? "remise à vérifier" : (STATUTS_VALIDATION[st] || {}).libelle.toLowerCase()));
+      onTraitee(p.id);
+    } catch (e) { dire("❌ " + ((e && e.message) || "Échec")); setEnCours(false); }
+  };
+  const btn = (ico, libelle, st, couleur) => (
+    <button disabled={enCours} onClick={() => agir(st)} aria-label={libelle}
+      style={{ flex: 1, minWidth: 0, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "9px 4px", borderRadius: 10, cursor: "pointer", border: `1px solid ${couleur}`, background: "transparent", color: couleur, opacity: enCours ? 0.5 : 1 }}>
+      {ico}<br />{libelle}
+    </button>
+  );
+  return (
+    <div style={{ ...CARTE_ADMIN, padding: 0, overflow: "hidden" }}>
+      {p.photo_url && (
+        <img src={p.photo_url} alt={nomPost(p, "Photo")} loading="lazy" decoding="async" onClick={() => setGrand((g) => !g)}
+          style={{ display: "block", width: "100%", height: grand ? "auto" : 220, maxHeight: grand ? "none" : 220, objectFit: grand ? "contain" : "cover", background: "#000", cursor: "zoom-in" }} />
+      )}
+      <div style={{ padding: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontFamily: serif, fontSize: 17, fontWeight: 700, color: C.papier }}>{nomPost(p, "Sans nom")}</div>
+            {p.espece_sci && <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 13.5, color: C.ambre }}>{p.espece_sci}</div>}
+            {p.espece_sci_ia && <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre, marginTop: 2 }}>IA d'origine : <i>{p.espece_sci_ia || p.espece_ia}</i></div>}
+          </div>
+          <div style={{ flexShrink: 0, textAlign: "right" }}>
+            {p.confiance != null && <div style={{ fontFamily: serif, fontSize: 18, fontWeight: 700, color: p.confiance >= 70 ? C.lichen : C.ambre }}>{p.confiance} %</div>}
+            <div style={{ fontFamily: sans, fontSize: 11, color: statut.couleur }}>{statut.ico} {statut.libelle}</div>
+          </div>
+        </div>
+        {(p.raisons || []).length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
+            {p.raisons.map((r) => (
+              <span key={r} style={{ fontFamily: sans, fontSize: 11, padding: "3px 8px", borderRadius: 10, background: r === "doute" ? "#3A2A1A" : C.fond, border: `1px solid ${r === "doute" ? "#8A6E2E" : C.bordure}`, color: C.papierClair }}>
+                {RAISONS_VALIDATION[r] || r}{r === "doute" && p.nb_doutes > 1 ? " ×" + p.nb_doutes : ""}
+              </span>
+            ))}
+          </div>
+        )}
+        <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, marginTop: 8, lineHeight: 1.45 }}>
+          {p.auteur || "?"} · {new Date(p.date_obs || p.created_at).toLocaleDateString("fr-FR")}{p.lieu ? " · " + p.lieu : ""}
+          {p.nb_commentaires > 0 ? " · 💬 " + p.nb_commentaires : ""}{p.precision === "sensible" ? " · 🛡️ floutée" : ""}
+          {p.note ? <div style={{ fontStyle: "italic", marginTop: 3 }}>« {String(p.note).slice(0, 160)} »</div> : null}
+        </div>
+        {corriger
+          ? <CorrectionEspece initial={p} enCours={enCours} onAnnuler={() => setCorriger(false)} onValider={(nom, sci) => agir("corrige", nom, sci)} />
+          : mode === "traites"
+            ? <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                {btn("↩️", "À revérifier", "non_verifie", C.papierSombre)}
+                <button disabled={enCours} onClick={() => setCorriger(true)} style={{ flex: 1, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "9px 4px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.ambre}`, background: "transparent", color: C.ambre }}>✏️<br />Corriger</button>
+              </div>
+            : <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                {btn("✅", "Valider", "valide", C.lichen)}
+                <button disabled={enCours} onClick={() => setCorriger(true)} style={{ flex: 1, minWidth: 0, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "9px 4px", borderRadius: 10, cursor: "pointer", border: `1px solid ${C.ambre}`, background: "transparent", color: C.ambre }}>✏️<br />Corriger</button>
+                {btn("🤔", "Douteuse", "douteux", "#C9A24B")}
+                {btn("🚫", "Rejeter", "rejete", C.rouge)}
+              </div>}
+      </div>
+    </div>
+  );
+}
+
+function AdminValidation({ dire }) {
+  const [mode, setMode] = useState("prioritaires");
+  const lire = () => rpcAdmin("admin_a_valider", { p_mode: mode, p_limite: 15, p_decalage: 0 });
+  const donnees = useDonneesAdmin("valid:" + mode, lire);
+  const [plusEnCours, setPlusEnCours] = useState(false);
+  const d = donnees.d || { total: 0, elements: [] };
+  const retirer = (id) => donnees.modifier((x) => ({ total: Math.max(0, (x.total || 1) - 1), elements: (x.elements || []).filter((e) => e.id !== id) }));
+  const chargerPlus = async () => {
+    setPlusEnCours(true);
+    try {
+      const suite = await rpcAdmin("admin_a_valider", { p_mode: mode, p_limite: 15, p_decalage: d.elements.length });
+      donnees.modifier((x) => ({ total: suite.total, elements: [...(x.elements || []), ...(suite.elements || []).filter((e) => !(x.elements || []).some((y) => y.id === e.id))] }));
+    } catch (e) { dire("❌ " + ((e && e.message) || "Échec")); }
+    setPlusEnCours(false);
+  };
+  return (
+    <div style={{ display: "grid", gap: 10 }}>
+      <Segments petit valeur={mode} onChange={setMode} options={[["prioritaires", "À revoir"], ["non_verifies", "Toutes"], ["traites", "Traitées"]]} />
+      <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, lineHeight: 1.5 }}>
+        {mode === "prioritaires" ? "Les trouvailles non vérifiées avec un doute, sans espèce, pas jusqu'à l'espèce ou à confiance faible. Les doutes d'abord."
+          : mode === "traites" ? "Les dernières trouvailles validées, corrigées, douteuses ou rejetées."
+          : "Toutes les trouvailles pas encore vérifiées, des plus récentes aux plus anciennes."}
+        {" "}Une trouvaille <b style={{ color: C.papier }}>rejetée</b> reste sur le mur mais ne part jamais dans un export pour la science.
+      </div>
+      <CadreModeration donnees={donnees}>
+        <div style={{ fontFamily: sans, fontSize: 13, color: C.papier, fontWeight: 700 }}>{d.total} trouvaille{d.total > 1 ? "s" : ""}</div>
+        {d.elements.length === 0 && <div style={{ ...CARTE_ADMIN, textAlign: "center", fontFamily: sans, fontSize: 14, color: C.papierSombre }}>🎉 Rien à revoir ici.</div>}
+        {d.elements.map((p) => <CarteValidation key={p.id} p={p} mode={mode} dire={dire} onTraitee={retirer} />)}
+        {d.elements.length < d.total && (
+          <Bouton onClick={chargerPlus} disabled={plusEnCours} style={{ width: "100%" }}>{plusEnCours ? "…" : "Afficher 15 de plus (" + (d.total - d.elements.length) + " restantes)"}</Bouton>
+        )}
+      </CadreModeration>
+    </div>
+  );
+}
+
+// Jauge en pourcentage (qualité des données).
+function JaugePct({ libelle, n, total, detail }) {
+  const part = total ? n / total : 0;
+  const c = part >= 0.8 ? C.lichen : part >= 0.5 ? C.ambre : C.rouge;
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", columnGap: 10, fontFamily: sans, fontSize: 12.5, marginBottom: 4 }}>
+        <span style={{ color: C.papier, fontWeight: 600 }}>{libelle}</span>
+        <span style={{ color: C.papierSombre }}>{n} / {total} · {Math.round(part * 100)} %{detail ? " · " + detail : ""}</span>
+      </div>
+      <div style={{ height: 7, borderRadius: 4, background: C.fond, overflow: "hidden" }}>
+        <div style={{ width: Math.max(1, part * 100) + "%", height: "100%", background: c }} />
+      </div>
+    </div>
+  );
+}
+
+function AdminQualite({ allerA }) {
+  const { d, etat, err, charger, enCours, maj } = useAdminRpc("admin_qualite");
+  if (etat === "chargement") return <Chargement />;
+  if (etat === "echec") return <Erreur onReessayer={charger}>Qualité indisponible ({err}).</Erreur>;
+  const t = d.total || 0;
+  const st = d.statuts || {};
+  const verifiees = (st.valide || 0) + (st.corrige || 0);
+  const cf = d.confiance || {};
+  const vm = d.validations_mois || [];
+  const pct = (n) => (t ? Math.round((n / t) * 100) : 0) + " %";
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <BarreMaj maj={maj} enCours={enCours} err={etat === "ok" && err} onRafraichir={() => charger()} />
+      <div style={{ ...CARTE_ADMIN, borderColor: "#4E6B3A" }}>
+        <div style={TITRE_ADMIN}>Utilisables pour la science</div>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+          <span style={{ fontFamily: serif, fontSize: 30, fontWeight: 700, color: C.ambreClair }}>{d.exploitables}</span>
+          <span style={{ fontFamily: sans, fontSize: 13, color: C.papierSombre }}>sur {t} trouvailles ({pct(d.exploitables)})</span>
+        </div>
+        <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, marginTop: 4, lineHeight: 1.5 }}>
+          Espèce nommée, lieu et photo, non rejetée. Dont <b style={{ color: verifiees ? C.lichen : C.ambre }}>{d.exploitables_valides} vérifiées par un humain</b> : c'est ce chiffre qui compte pour un inventaire.
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+        <button onClick={() => allerA("valider")} style={{ ...CARTE_ADMIN, textAlign: "left", cursor: "pointer", borderColor: d.a_revoir ? "#8A6E2E" : C.bordure }}>
+          <div style={TITRE_ADMIN}>À revoir</div>
+          <div style={{ fontFamily: serif, fontSize: 24, fontWeight: 700, color: C.ambreClair }}>{d.a_revoir}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre }}>dont {(d.raisons || {}).doute || 0} avec un doute · ouvrir ›</div>
+        </button>
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Vérifiées</div>
+          <div style={{ fontFamily: serif, fontSize: 24, fontWeight: 700, color: C.ambreClair }}>{verifiees}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre }}>{st.corrige || 0} corrigées · {st.douteux || 0} douteuses · {st.rejete || 0} rejetées</div>
+        </div>
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Complétude</div>
+        <JaugePct libelle="Identifiées jusqu'à l'espèce" n={d.espece} total={t} detail={d.genre_ou_plus + " au genre ou plus"} />
+        <JaugePct libelle="Avec un lieu" n={d.gps} total={t} detail={d.gps_exact + " exacts"} />
+        <JaugePct libelle="Avec la date d'observation" n={d.date_obs} total={t} />
+        <JaugePct libelle="Avec une photo" n={d.photo} total={t} />
+        <JaugePct libelle="Vérifiées par un humain" n={verifiees} total={t} />
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Confiance de l'IA</div>
+        <RepartitionAdmin lignes={[["90 % et plus", cf.plus_90], ["70 à 89 %", cf.de_70_89], ["50 à 69 %", cf.de_50_69], ["Moins de 50 %", cf.moins_50], ["Inconnue (anciennes trouvailles)", cf.inconnue]].map(([l, n]) => ({ l, n: n || 0 }))}
+          nom={(x) => x.l} valeur={(x) => x.n} detail={(x) => x.n + " · " + pct(x.n)} />
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Pourquoi à revoir</div>
+        <RepartitionAdmin lignes={Object.entries(d.raisons || {}).map(([k, n]) => ({ k, n })).sort((a, b) => b.n - a.n)}
+          nom={(x) => RAISONS_VALIDATION[x.k] || x.k} valeur={(x) => x.n} detail={(x) => String(x.n)} />
+        <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 4 }}>Une trouvaille peut cumuler plusieurs raisons.</div>
+      </div>
+
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Vérifications par mois</div>
+        <BarresAdmin points={vm} valeur={(m) => m.n} etiquette={(m) => m.mois} format={(v) => String(v)} couleur={C.lichen}
+          debut={vm.length ? vm[0].mois : ""} fin={vm.length ? vm[vm.length - 1].mois : ""} />
+      </div>
+    </div>
+  );
+}
+
+function AdminCommunaute() {
+  const { d, etat, err, charger, enCours, maj } = useAdminRpc("admin_communaute");
+  const [tri, setTri] = useState("trouvailles");
+  if (etat === "chargement") return <Chargement />;
+  if (etat === "echec") return <Erreur onReessayer={charger}>Communauté indisponible ({err}).</Erreur>;
+  const liste = [...(d.liste || [])].sort((a, b) =>
+    tri === "recents" ? new Date(b.dernier) - new Date(a.dernier) : tri === "especes" ? b.especes - a.especes : tri === "valides" ? b.valides - a.valides : b.n - a.n);
+  const mois = d.mois || [];
+  const moisCourt = (m) => new Date(m + "-01").toLocaleDateString("fr-FR", { month: "short" });
+  const chiffres = [["Trouvailles", d.trouvailles, "🌐"], ["Espèces", d.especes, "🦋"], ["Membres", d.membres, "👥"], ["Actifs 30 j", d.actifs_30j, "🔥"]];
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <BarreMaj maj={maj} enCours={enCours} err={etat === "ok" && err} onRafraichir={() => charger()} />
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
         {chiffres.map(([l, v, e]) => (
           <div key={l} style={{ ...CARTE_ADMIN, display: "flex", alignItems: "center", gap: 11, padding: "13px 12px" }}>
             <span style={{ fontSize: 22 }}>{e}</span>
             <div>
-              <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair, lineHeight: 1 }}>{v}</div>
+              <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair, lineHeight: 1 }}>{v || 0}</div>
               <div style={{ fontFamily: sans, fontSize: 11, textTransform: "uppercase", color: C.papierSombre, marginTop: 3 }}>{l}</div>
             </div>
           </div>
         ))}
       </div>
       <div style={CARTE_ADMIN}>
-        <div style={TITRE_ADMIN}>Activité</div>
-        {[["7 derniers jours", posts.filter((p) => dans(p, 7)).length + " trouvailles · " + actifs(7) + " membres actifs"],
-          ["30 derniers jours", posts.filter((p) => dans(p, 30)).length + " trouvailles · " + actifs(30) + " membres actifs"],
-          ["Positions floutées (espèces protégées)", posts.filter((p) => p.precision === "sensible").length]].map(([l, v]) => (
+        <div style={TITRE_ADMIN}>Les 30 derniers jours</div>
+        {[["Trouvailles", d.trouvailles_30j + " (dont " + d.trouvailles_7j + " cette semaine)"], ["Membres actifs", d.actifs_30j + " (" + d.actifs_7j + " cette semaine)"], ["Commentaires", d.commentaires_30j], ["Réactions", d.reactions_30j]].map(([l, v]) => (
           <div key={l} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: `1px solid ${C.bordure}`, fontFamily: sans, fontSize: 12.5 }}>
             <span style={{ color: C.papierSombre }}>{l}</span><span style={{ color: C.papier, fontWeight: 600, textAlign: "right" }}>{v}</span>
           </div>
         ))}
-        <div style={{ fontFamily: sans, fontSize: 11, color: C.papierSombre, marginTop: 6 }}>Calculé sur les 300 dernières trouvailles du mur.</div>
       </div>
-      <Segments petit valeur={tri} onChange={setTri} options={[["trouvailles", "Trouvailles"], ["especes", "Espèces"], ["recents", "Récents"]]} />
-      <ListeModeration elements={liste} vide="Aucun membre actif." filtre={(m) => m.nom}
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Trouvailles par mois · 12 mois</div>
+        <BarresAdmin points={mois} valeur={(m) => m.n} etiquette={(m) => m.mois + " · " + m.auteurs + " membres, " + m.especes + " espèces"} format={(v) => String(v)}
+          debut={mois.length ? moisCourt(mois[0].mois) : ""} fin={mois.length ? moisCourt(mois[mois.length - 1].mois) : ""} />
+        <BarresAdmin points={mois} valeur={(m) => m.auteurs} etiquette={(m) => m.mois} format={(v) => String(v)} couleur={C.lichen} hauteur={40}
+          debut="membres actifs par mois" fin="" />
+      </div>
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Espèces les plus observées</div>
+        <RepartitionAdmin lignes={d.top_especes || []} nom={(x) => (x.nom || x.sci)} valeur={(x) => x.n} detail={(x) => x.n + " · " + x.sci} />
+      </div>
+      <Segments petit valeur={tri} onChange={setTri} options={[["trouvailles", "Trouvailles"], ["especes", "Espèces"], ["valides", "Vérifiées"], ["recents", "Récents"]]} />
+      <ListeModeration elements={liste} vide="Aucun membre." filtre={(m) => m.nom}
         rendu={(m) => (
           <div key={m.nom} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 13px", borderRadius: 10, background: C.panneau, border: `1px solid ${C.bordure}` }}>
             <span style={{ fontSize: 22 }}>🐛</span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontFamily: serif, fontSize: 16, fontWeight: 600, color: C.papier }}>{m.nom}</div>
               <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre, marginTop: 2 }}>
-                {m.n} trouvaille{m.n > 1 ? "s" : ""} · {m.especes.size} espèce{m.especes.size > 1 ? "s" : ""} · vu {ilYa(new Date(m.dernier).toISOString())}{m.n30 ? " · " + m.n30 + " ce mois" : ""}
+                {m.n} trouvaille{m.n > 1 ? "s" : ""} · {m.especes} espèce{m.especes > 1 ? "s" : ""}{m.valides ? " · " + m.valides + " vérifiée" + (m.valides > 1 ? "s" : "") : ""} · vu {ilYa(m.dernier)}{m.n30 ? " · " + m.n30 + " ce mois" : ""}
               </div>
             </div>
           </div>
         )} />
-    </CadreModeration>
+    </div>
+  );
+}
+
+// Export CSV (colonnes Darwin Core), téléchargé sur l'appareil.
+function versCsv(lignes, colonnes) {
+  const echapper = (v) => { const s = v == null ? "" : String(v); return /[",\n\r;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return "﻿" + [colonnes.join(","), ...lignes.map((l) => colonnes.map((c) => echapper(l[c])).join(","))].join("\r\n");
+}
+function AdminExport({ dire }) {
+  const qualite = useAdminRpc("admin_qualite");
+  const [filtre, setFiltre] = useState("valides");
+  const [anonyme, setAnonyme] = useState(true);
+  const [enCours, setEnCours] = useState(false);
+  const q = qualite.d || {};
+  const st = q.statuts || {};
+  const nombres = { valides: (st.valide || 0) + (st.corrige || 0), exploitables: q.exploitables, tout: q.total };
+  const telecharger = async () => {
+    setEnCours(true);
+    try {
+      let lignes = await rpcAdmin("admin_export", { p_filtre: filtre });
+      if (!Array.isArray(lignes) || !lignes.length) { dire("❌ Rien à exporter avec ce choix."); setEnCours(false); return; }
+      if (anonyme) {
+        const codes = {};
+        lignes = lignes.map((l) => { const k = String(l.recordedBy || "").trim().toLowerCase(); if (!(k in codes)) codes[k] = "observateur-" + (Object.keys(codes).length + 1); return { ...l, recordedBy: codes[k] }; });
+      }
+      const colonnes = Object.keys(lignes[0]);
+      const blob = new Blob([versCsv(lignes, colonnes)], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "biodex-observations-" + filtre + "-" + new Date().toISOString().slice(0, 10) + ".csv";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      dire("✓ " + lignes.length + " observation" + (lignes.length > 1 ? "s" : "") + " exportée" + (lignes.length > 1 ? "s" : "") + ".");
+    } catch (e) { dire("❌ " + ((e && e.message) || "Échec de l'export")); }
+    setEnCours(false);
+  };
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <div style={{ ...CARTE_ADMIN, fontFamily: sans, fontSize: 12.5, color: C.papierSombre, lineHeight: 1.55 }}>
+        Un fichier CSV des observations, avec les colonnes standard des inventaires naturalistes (<i>Darwin Core</i> : date, nom scientifique, coordonnées et leur précision, observateur, statut de vérification, photo…), lisible par un tableur, iNaturalist, l'INPN ou un programme comme Spipoll.
+      </div>
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Quelles observations ?</div>
+        <div style={{ display: "grid", gap: 7 }}>
+          {[["valides", "✅ Vérifiées par un humain", "validées ou corrigées : le niveau attendu par un inventaire"],
+            ["exploitables", "🔬 Exploitables", "espèce nommée, lieu et photo, non rejetées (dont celles identifiées par l'IA seule)"],
+            ["tout", "📦 Tout", "toutes les trouvailles du mur, pour une sauvegarde ou une analyse"]].map(([v, l, x]) => (
+            <label key={v} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "9px 10px", borderRadius: 10, cursor: "pointer", border: `1px solid ${filtre === v ? C.ambre : C.bordure}`, background: filtre === v ? "#2A2417" : "transparent" }}>
+              <input type="radio" name="filtre-export" checked={filtre === v} onChange={() => setFiltre(v)} style={{ marginTop: 3 }} />
+              <span style={{ fontFamily: sans, fontSize: 13, color: C.papier }}>
+                <b>{l}</b>{qualite.d && nombres[v] != null ? " · " + nombres[v] : ""}<br /><span style={{ fontSize: 11.5, color: C.papierSombre }}>{x}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <label style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 11, fontFamily: sans, fontSize: 12.5, color: C.papier, cursor: "pointer" }}>
+          <input type="checkbox" checked={anonyme} onChange={(e) => setAnonyme(e.target.checked)} style={{ marginTop: 2 }} />
+          <span>Remplacer les pseudos par « observateur-1, 2… »<br /><span style={{ fontSize: 11.5, color: C.papierSombre }}>À garder coché tant que les membres n'ont pas accepté d'être cités.</span></span>
+        </label>
+      </div>
+      <Bouton variante="primaire" onClick={telecharger} disabled={enCours || (qualite.d && !nombres[filtre])} style={{ width: "100%" }}>
+        {enCours ? "Préparation…" : "📤 Télécharger le CSV"}
+      </Bouton>
+      {qualite.d && filtre === "valides" && !nombres.valides && (
+        <div style={{ fontFamily: sans, fontSize: 12, color: C.ambre, lineHeight: 1.5 }}>Aucune observation vérifiée pour l'instant : commence par Modération › À valider.</div>
+      )}
+      <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre, lineHeight: 1.5 }}>
+        Les positions des espèces protégées sortent floutées (~10 km). Avant de transmettre ce fichier à un organisme, il faudra l'accord des observateurs, et l'annoncer dans la page Confidentialité de l'appli (ce n'est pas encore écrit).
+      </div>
+    </div>
   );
 }
 
@@ -11855,6 +12191,8 @@ function MenuPrincipal({ utilisateur, missionsNouv, ideesNouv, onFermer, onAller
       {texte}
     </div>
   );
+  // v2.27 — Pastille de l'administration (ne charge rien pour un non-admin).
+  const alertesAdmin = useAdminRpc("admin_alertes", 0, !!estAdmin).d || {};
   const item = (emoji, titre, sousTitre, action, pastille) => (
     <button onClick={() => { onFermer(); action(); }}
       className="bd-menu-item">
@@ -11913,7 +12251,11 @@ function MenuPrincipal({ utilisateur, missionsNouv, ideesNouv, onFermer, onAller
         {titreSection("À propos")}
         {item("cadenas", "Confidentialité", "Tes données, tes droits, mentions légales", () => onAller("confidentialite"), 0)}
         {onRevoirPresentation && item("etoile", "Revoir la présentation", "L'écran de bienvenue de BioDex", () => { onFermer(); onRevoirPresentation(); }, 0)}
-        {estAdmin && item("bouclier", "Administration", "Modération, stats, maintenance", () => onAller("admin"), 0)}
+        {estAdmin && item("bouclier", "Administration",
+          alertesAdmin.pannes || alertesAdmin.surveillance_arretee ? "⚠️ Un service est en souci"
+            : alertesAdmin.doutes ? alertesAdmin.doutes + " trouvaille" + (alertesAdmin.doutes > 1 ? "s" : "") + " contestée" + (alertesAdmin.doutes > 1 ? "s" : "") + " à valider"
+            : "Pilotage, validation, modération",
+          () => onAller("admin"), (alertesAdmin.pannes || 0) + (alertesAdmin.surveillance_arretee ? 1 : 0) + (alertesAdmin.doutes || 0))}
 
         <div style={{ padding: "14px 16px 16px", textAlign: "center" }}>
           <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 12.5, color: C.ambre }}>Une création de Sylvain Mercier</div>
@@ -13960,6 +14302,13 @@ function DetailPost({ post, reactions, onReagir, onFermer, monPrenom, onOuvrirPr
             {(() => { const c = litCacheRarete(cleEspeceMur(p)); return c && typeof c.count === "number" ? <BadgeRarete count={c.count} style={{ fontSize: 12.5, padding: "2px 8px" }} /> : null; })()}
           </div>
           {p.espece_sci && <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 16, color: C.ambre, marginTop: 2 }}>{p.espece_sci}</div>}
+          {/* v2.27 — Identification vérifiée par un relecteur. */}
+          {(p.statut_validation === "valide" || p.statut_validation === "corrige" || p.statut_validation === "douteux") && (
+            <div style={{ display: "inline-block", marginTop: 6, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "3px 9px", borderRadius: 10,
+              color: p.statut_validation === "douteux" ? "#E4C878" : "#B9D19C", background: p.statut_validation === "douteux" ? "#2E2614" : "#1E2A17", border: `1px solid ${p.statut_validation === "douteux" ? "#6B5A2E" : "#4E6B3A"}` }}>
+              {p.statut_validation === "valide" ? "✅ Identification vérifiée" : p.statut_validation === "corrige" ? "✏️ Identification corrigée par un relecteur" : "🤔 Identification incertaine"}
+            </div>
+          )}
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
             {p.lieu && (
