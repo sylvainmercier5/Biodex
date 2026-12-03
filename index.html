@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.28";
+const VERSION = "v2.29";
 // v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
@@ -2823,6 +2823,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.29", date: "2026-12", items: [
+    "🦊 Administration : un onglet Goupil qui explique le relecteur et réunit ses avis, ses désaccords, ses messages aux auteurs et sa fiabilité mesurée sur tes validations.",
+  ] },
   { v: "2.28", date: "2026-12", items: [
     "🦊 Administration : le relecteur Goupil donne son second avis sur chaque trouvaille à valider, et ses désaccords passent en tête de file.",
   ] },
@@ -7116,7 +7119,7 @@ function AdminStockage() {
 //     (avant : 300 photos pleine taille téléchargées dès l'ouverture de l'onglet Mur).
 const ESPACES_ADMIN = [
   { id: "pilotage", libelle: "📈 Pilotage", onglets: [["sante", "🩺 Santé"], ["qualite", "🔬 Qualité"], ["communaute", "👥 Communauté"], ["depenses", "💶 Dépenses"], ["stockage", "💾 Stockage"]] },
-  { id: "moderation", libelle: "🛡️ Modération", onglets: [["valider", "🔎 À valider"], ["mur", "🌐 Mur"], ["commentaires", "💬 Commentaires"], ["idees", "💡 Idées"], ["avis", "😊 Avis"]] },
+  { id: "moderation", libelle: "🛡️ Modération", onglets: [["valider", "🔎 À valider"], ["goupil", "🦊 Goupil"], ["mur", "🌐 Mur"], ["commentaires", "💬 Commentaires"], ["idees", "💡 Idées"], ["avis", "😊 Avis"]] },
   { id: "outils", libelle: "🧰 Outils", onglets: [["export", "📤 Export"], ["journal", "🐞 Journal"], ["maintenance", "🧹 Maintenance"]] },
 ];
 const PAR_PAGE_ADMIN = 30;
@@ -7214,6 +7217,7 @@ function Administration({ onFermer }) {
       {onglet === "sante" && <AdminSante />}
       {onglet === "qualite" && <AdminQualite allerA={setOnglet} />}
       {onglet === "valider" && <AdminValidation dire={dire} />}
+      {onglet === "goupil" && <AdminGoupil allerValider={(m) => { _modeValiderInitial = m; setOnglet("valider"); }} />}
       {onglet === "export" && <AdminExport dire={dire} />}
       {onglet === "depenses" && <AdminDepenses />}
       {onglet === "stockage" && <AdminStockage />}
@@ -7431,7 +7435,7 @@ function AvisGoupil({ a }) {
 }
 // Après une validation, les chiffres qui en dépendent doivent être relus.
 function invaliderCacheValidation() {
-  ["rpc:admin_qualite", "rpc:admin_alertes", "rpc:admin_communaute", "modo:posts"].forEach((k) => { delete _cacheAdmin[k]; });
+  ["rpc:admin_qualite", "rpc:admin_alertes", "rpc:admin_goupil", "rpc:admin_communaute", "modo:posts"].forEach((k) => { delete _cacheAdmin[k]; });
   Object.keys(_cacheAdmin).forEach((k) => { if (k.startsWith("valid:")) delete _cacheAdmin[k]; });
 }
 async function rpcAdmin(nom, args) {
@@ -7549,8 +7553,200 @@ function CarteValidation({ p, mode, onTraitee, dire }) {
   );
 }
 
+// v2.29 — Onglet « 🦊 Goupil » : ce que fait le relecteur, ce qu'il a dit, ce que tes décisions en disent.
+let _modeValiderInitial = null;
+const STATUTS_SUGGESTION = {
+  envoyee: { ico: "📨", libelle: "pas encore vue" },
+  vue: { ico: "👀", libelle: "vue, sans réponse" },
+  acceptee: { ico: "✅", libelle: "acceptée" },
+  refusee: { ico: "🙂", libelle: "a gardé son nom" },
+  retiree: { ico: "↩️", libelle: "retirée" },
+};
+function AdminGoupil({ allerValider }) {
+  const { d, etat, err, charger, enCours, maj } = useAdminRpc("admin_goupil");
+  const [explication, setExplication] = useState(null);
+  if (etat === "chargement") return <Chargement />;
+  if (etat === "echec") return <Erreur onReessayer={charger}>Goupil indisponible ({err}).</Erreur>;
+  const av = d.avis || {};
+  const total = av.total || 0;
+  const pv = av.par_verdict || {};
+  const at = d.a_traiter || {};
+  const ouvert = explication == null ? total === 0 : explication;
+  const texte = { fontFamily: sans, fontSize: 12.5, color: C.papierClair, lineHeight: 1.55 };
+  const petit = { fontFamily: sans, fontSize: 11.5, color: C.papierSombre, lineHeight: 1.45 };
+  // Bilan : ce que tes décisions disent de ses avis.
+  const b = (verdicts, statuts) => (d.bilan || []).filter((x) => verdicts.includes(x.verdict) && statuts.includes(x.statut)).reduce((t, x) => t + x.n, 0);
+  const DES = ["desaccord_famille", "desaccord_ordre"];
+  const desJuste = b(DES, ["corrige", "rejete"]), desFaux = b(DES, ["valide"]), desIncertain = b(DES, ["douteux"]);
+  const accJuste = b(["concordant"], ["valide"]), accFaux = b(["concordant"], ["corrige", "rejete"]);
+  const desTraites = desJuste + desFaux + desIncertain, accTraites = accJuste + accFaux;
+  const modeles = Object.entries(av.modeles || {});
+  const desaccords = [...(d.desaccords || [])].sort((x, y) => (y.statut_validation === "non_verifie") - (x.statut_validation === "non_verifie"));
+  const sg = (d.suggestions || {}).par_statut || {};
+  const nbSugg = Object.values(sg).reduce((t, n) => t + n, 0);
+  const tuile = (titre, n, sous, onClick, accent) => (
+    <button onClick={onClick} disabled={!onClick}
+      style={{ ...CARTE_ADMIN, textAlign: "left", cursor: onClick ? "pointer" : "default", borderColor: accent && n ? accent : C.bordure, color: "inherit" }}>
+      <div style={TITRE_ADMIN}>{titre}</div>
+      <div style={{ fontFamily: serif, fontSize: 24, fontWeight: 700, color: C.ambreClair }}>{n}</div>
+      <div style={petit}>{sous}</div>
+    </button>
+  );
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <BarreMaj maj={maj} enCours={enCours} err={etat === "ok" && err} onRafraichir={() => charger()} />
+
+      {/* 1. État */}
+      <div style={{ ...CARTE_ADMIN, borderColor: total ? "#4E6B3A" : "#8A6E2E" }}>
+        <div style={TITRE_ADMIN}>🦊 Le relecteur Goupil</div>
+        {total === 0 ? (
+          <div style={texte}>
+            <b style={{ color: C.ambreClair }}>Aucun avis reçu pour l'instant.</b> Goupil fait son analyse sur ton PC ; il n'envoie ses avis à BioDex
+            qu'une fois que tu l'as autorisé, dans la conversation Goupil.
+          </div>
+        ) : (
+          <>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontFamily: serif, fontSize: 30, fontWeight: 700, color: C.ambreClair }}>{total}</span>
+              <span style={{ fontFamily: sans, fontSize: 13, color: C.papierSombre }}>avis sur {d.posts} trouvailles ({Math.round((total / Math.max(1, d.posts)) * 100)} %)</span>
+            </div>
+            <div style={{ ...petit, marginTop: 4 }}>
+              Dernier envoi {ilYa(av.dernier)}{modeles.length ? " · modèle " + modeles.map(([m, n]) => m + (modeles.length > 1 ? " (" + n + ")" : "")).join(", ") : ""}
+            </div>
+            {d.nouveaux_sans_avis > 0 && (
+              <div style={{ ...petit, marginTop: 6, color: C.ambre }}>
+                ⏳ {d.nouveaux_sans_avis} trouvaille{d.nouveaux_sans_avis > 1 ? "s" : ""} publiée{d.nouveaux_sans_avis > 1 ? "s" : ""} depuis son premier envoi n'{d.nouveaux_sans_avis > 1 ? "ont" : "a"} pas encore d'avis.
+                Il ne passe que quand ton PC est allumé, et seulement si l'avis automatique est activé chez lui.
+              </div>
+            )}
+          </>
+        )}
+        <div style={{ ...petit, marginTop: 8 }}>
+          {d.autorise ? "🔑 Accès de Goupil actif (son jeton est reconnu)." : "⛔ Accès de Goupil coupé : aucun jeton enregistré."}
+        </div>
+      </div>
+
+      {/* 2. Ce qu'il fait */}
+      <div style={CARTE_ADMIN}>
+        <button onClick={() => setExplication(!ouvert)} aria-expanded={ouvert}
+          style={{ all: "unset", cursor: "pointer", display: "flex", justifyContent: "space-between", width: "100%", boxSizing: "border-box" }}>
+          <span style={{ ...TITRE_ADMIN, marginBottom: 0 }}>Ce que fait Goupil</span>
+          <span style={petit}>{ouvert ? "▲" : "▼"}</span>
+        </button>
+        {ouvert && (
+          <div style={{ ...texte, marginTop: 9, display: "grid", gap: 7 }}>
+            <div>C'est une <b>deuxième paire d'yeux automatique</b> qui tourne sur ton PC, avec son propre BioCLIP 2.5.</div>
+            <div>1. Il lit chaque trouvaille du mur : la photo et le nom annoncé (jamais la position).</div>
+            <div>2. Il passe la photo dans son modèle, sans la garder.</div>
+            <div>3. Il compare avec le nom annoncé et envoie ici un <b>verdict</b> : d'accord, espèce voisine, autre famille, autre groupe, pas sûr…</div>
+            <div>4. Les désaccords remontent en tête de « À valider ». <b>Il ne valide, ne corrige et ne supprime jamais rien</b> : tu décides.</div>
+            <div style={{ color: C.papierSombre }}>
+              Personne d'autre ne voit ces avis. Il peut aussi rédiger un message gentil pour l'auteur (« elle me fait plutôt penser à… »),
+              qui ne part que si tu le valides dans Goupil.
+            </div>
+            <div style={{ color: C.ambre }}>
+              ⚠️ Même à 100 %, il peut se tromper (araignées, chenilles, mouches surtout). Un désaccord veut dire « regarde la photo », pas « c'est faux ».
+              Sur les trouvailles publiées depuis le 2 décembre, BioDex utilise le même modèle : son avis y est moins indépendant.
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3. À traiter */}
+      {total > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+          {tuile("⚠️ Désaccords", at.desaccords || 0, "non vérifiés · voir en tête de file ›", () => allerValider("prioritaires"), "#D98A4E")}
+          {tuile("👍 D'accord", at.accords || 0, "non vérifiés · validation rapide ›", () => allerValider("goupil_accord"), "#4E6B3A")}
+        </div>
+      )}
+
+      {/* 4. Ses verdicts */}
+      {total > 0 && (
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Ses verdicts</div>
+          <RepartitionAdmin
+            lignes={Object.keys(VERDICTS_GOUPIL).map((k) => ({ k, n: pv[k] || 0 })).filter((x) => x.n > 0)}
+            nom={(x) => VERDICTS_GOUPIL[x.k].ico + " " + VERDICTS_GOUPIL[x.k].texte.charAt(0).toUpperCase() + VERDICTS_GOUPIL[x.k].texte.slice(1)}
+            valeur={(x) => x.n} detail={(x) => x.n + " · " + Math.round((x.n / total) * 100) + " %"} />
+          {at.voisines > 0 && <div style={petit}>🤏 {at.voisines} « espèce voisine » non vérifiée{at.voisines > 1 ? "s" : ""} : il ne contredit pas, mais un coup d'œil peut préciser l'espèce.</div>}
+        </div>
+      )}
+
+      {/* 5. Ce que tes décisions disent de lui */}
+      {total > 0 && (
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Est-ce qu'il voit juste ?</div>
+          {desTraites + accTraites === 0 ? (
+            <div style={texte}>Ce cadre se remplira au fil de tes validations : chaque fois que tu valides ou corriges une trouvaille qu'il a jugée, on compte s'il avait vu juste.</div>
+          ) : (
+            <div style={{ display: "grid", gap: 6 }}>
+              {desTraites > 0 && <JaugePct libelle="Ses désaccords confirmés par toi" n={desJuste} total={desTraites} detail={desFaux + " où l'auteur avait raison" + (desIncertain ? " · " + desIncertain + " douteuses" : "")} />}
+              {accTraites > 0 && <JaugePct libelle="Ses accords confirmés par toi" n={accJuste} total={accTraites} detail={accFaux + " ratés"} />}
+              <div style={petit}>C'est cette mesure qui dira, plus tard, si on peut lui faire davantage confiance.</div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 6. Les désaccords */}
+      {desaccords.length > 0 && (
+        <div style={CARTE_ADMIN}>
+          <div style={TITRE_ADMIN}>Ses désaccords ({(pv.desaccord_famille || 0) + (pv.desaccord_ordre || 0)})</div>
+          <div style={{ display: "grid", gap: 8 }}>
+            {desaccords.slice(0, 12).map((x) => {
+              const st = STATUTS_VALIDATION[x.statut_validation] || STATUTS_VALIDATION.non_verifie;
+              return (
+                <div key={x.id} style={{ display: "flex", gap: 9, alignItems: "center", minWidth: 0 }}>
+                  {x.photo_url
+                    ? <img src={x.photo_url} alt="" loading="lazy" decoding="async" style={{ width: 46, height: 46, flexShrink: 0, objectFit: "cover", borderRadius: 8, background: "#000" }} />
+                    : <div style={{ width: 46, height: 46, flexShrink: 0, borderRadius: 8, background: C.fond }} />}
+                  <div style={{ minWidth: 0, flex: 1, fontFamily: sans, fontSize: 12, lineHeight: 1.4 }}>
+                    <div style={{ color: C.papier, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nomPost(x, "Sans nom")}</div>
+                    <div style={{ color: "#D98A4E", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      → <i>{x.propose_sci}</i>{x.propose_fr ? " · " + x.propose_fr : ""}{x.probabilite != null ? " · " + Math.round(x.probabilite * 100) + " %" : ""}
+                    </div>
+                  </div>
+                  <span title={st.libelle} style={{ flexShrink: 0, fontSize: 15 }}>{st.ico}</span>
+                </div>
+              );
+            })}
+          </div>
+          <Bouton onClick={() => allerValider("prioritaires")} style={{ width: "100%", marginTop: 10 }}>Les traiter dans « À valider »</Bouton>
+        </div>
+      )}
+
+      {/* 7. Messages aux auteurs */}
+      <div style={CARTE_ADMIN}>
+        <div style={TITRE_ADMIN}>Ses messages aux auteurs</div>
+        {nbSugg === 0 ? (
+          <div style={texte}>Aucun message envoyé pour l'instant.</div>
+        ) : (
+          <>
+            <div style={{ ...texte, marginBottom: 8 }}>
+              {nbSugg} envoyé{nbSugg > 1 ? "s" : ""} après ta validation :{" "}
+              {Object.entries(sg).map(([k, n]) => (STATUTS_SUGGESTION[k] || { ico: "", libelle: k }).ico + " " + n + " " + (STATUTS_SUGGESTION[k] || { libelle: k }).libelle).join(" · ")}
+            </div>
+            <div style={{ display: "grid", gap: 6 }}>
+              {((d.suggestions || {}).dernieres || []).map((s) => {
+                const st = STATUTS_SUGGESTION[s.statut] || { ico: "•", libelle: s.statut };
+                return (
+                  <div key={s.id} style={{ fontFamily: sans, fontSize: 12, lineHeight: 1.45, color: C.papierClair, padding: "7px 10px", borderRadius: 9, background: C.fond }}>
+                    {s.annonce || <i>{s.annonce_sci}</i>} → <i>{s.propose_sci}</i>{s.propose_fr ? " · " + s.propose_fr : ""}
+                    <div style={{ color: C.papierSombre, fontSize: 11 }}>{st.ico} {st.libelle} · envoyé {ilYa(s.created_at)}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+        <div style={{ ...petit, marginTop: 8 }}>Garder son nom est une réponse aussi bonne qu'accepter : aucun compteur n'est montré aux auteurs.</div>
+      </div>
+    </div>
+  );
+}
+
 function AdminValidation({ dire }) {
-  const [mode, setMode] = useState("prioritaires");
+  const [mode, setMode] = useState(() => { const m = _modeValiderInitial || "prioritaires"; _modeValiderInitial = null; return m; });
   const lire = () => rpcAdmin("admin_a_valider", { p_mode: mode, p_limite: 15, p_decalage: 0 });
   const donnees = useDonneesAdmin("valid:" + mode, lire);
   const [plusEnCours, setPlusEnCours] = useState(false);
