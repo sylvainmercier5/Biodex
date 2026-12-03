@@ -180,3 +180,7 @@ begin
   end if;
   return jsonb_build_object('ok', true);
 end; $$;
+
+-- ---------- v2.24 : tableau de bord de l'administration (onglet « Santé ») ----------
+-- Voir la définition en ligne : public.admin_tableau_de_bord(), réservée aux admins (est vérifié
+-- par l'e-mail du jeton), n'expose que des comptes et des états de service.

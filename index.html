@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.23";
+const VERSION = "v2.24";
 // v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
@@ -2823,6 +2823,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.24", date: "2026-12", items: [
+    "🩺 Administration : nouvel onglet « Santé » (services, incidents, budget, identifications du jour, sauvegardes, comptes, activité semaine par semaine).",
+  ] },
   { v: "2.23", date: "2026-12", items: [
     "📦 BioDex va changer d'adresse : biodex.larenardiere87.com. Pour emporter ta collection, protège ton compte avec ton e-mail (menu › Protéger mon compte).",
     "🌿 Nouvelles pages pour faire découvrir BioDex : présentation, guide pour animer une sortie, affiche avec QR code.",
@@ -6650,8 +6653,160 @@ function SuiviEspeces({ onFermer, observations }) {
 
 // Panneau d'administration. L'affichage est conditionné par le serveur,
 // et CHAQUE action est re-vérifiée par Supabase (RLS) : pas de fausse sécurité.
+// v2.24 — Onglet « Santé » de l'administration : l'état réel du service, lu sur le serveur
+// (services surveillés, incidents, budget, identifications, sauvegardes, comptes, activité).
+const NOMS_SERVICES = { claude: "Identification (Claude)", bioclip: "BioCLIP", base: "Base de données", budget: "Enveloppe du mois" };
+function ilYa(iso) {
+  if (!iso) return "—";
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (m < 1) return "à l'instant";
+  if (m < 60) return "il y a " + m + " min";
+  const h = Math.round(m / 60);
+  if (h < 48) return "il y a " + h + " h";
+  return "il y a " + Math.round(h / 24) + " j";
+}
+function AdminSante() {
+  const [d, setD] = useState(null);
+  const [etat, setEtat] = useState("chargement");
+  const [detailErreur, setDetailErreur] = useState("");
+  const charger = async () => {
+    setEtat("chargement");
+    try {
+      const sb = clientSupabase();
+      if (!sb) throw new Error("Service non configuré");
+      const { data, error } = await avecDelai(sb.rpc("admin_tableau_de_bord"), 15000, "adminTableauDeBord");
+      if (error) throw error;
+      setD(data); setEtat("ok");
+    } catch (e) { setDetailErreur(String((e && e.message) || e)); setEtat("echec"); }
+  };
+  useEffect(() => { charger(); }, []);
+
+  const carte = { background: C.panneau, border: `1px solid ${C.bordure}`, borderRadius: 14, padding: 14 };
+  const titre = { fontFamily: sans, fontSize: 11, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: C.lichen, marginBottom: 9 };
+  const ligne = (l, v, couleur) => (
+    <div key={l} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "6px 0", borderBottom: `1px solid ${C.bordure}`, fontFamily: sans, fontSize: 12.5 }}>
+      <span style={{ color: C.papierSombre }}>{l}</span>
+      <span style={{ color: couleur || C.papier, fontWeight: 600, textAlign: "right" }}>{v}</span>
+    </div>
+  );
+  const pastille = (ok) => <span style={{ width: 10, height: 10, borderRadius: "50%", flexShrink: 0, marginTop: 5, background: ok ? C.lichen : C.rouge }} />;
+
+  if (etat === "chargement") return <Chargement />;
+  if (etat === "echec") return <Erreur onReessayer={charger}>Tableau de bord indisponible ({detailErreur}).</Erreur>;
+
+  const services = d.services || [];
+  const enSouci = services.filter((x) => !x.ok);
+  const derniereVerif = services.reduce((m, x) => (!m || x.verifie > m ? x.verifie : m), null);
+  const surveillanceVieille = !derniereVerif || Date.now() - new Date(derniereVerif).getTime() > 30 * 60000;
+  const b = d.budget || { consomme: 0, plafond: 0, appels: 0 };
+  const partBudget = b.plafond ? b.consomme / b.plafond : 0;
+  const dollars = (n) => ((n || 0) / 1e6).toFixed(2).replace(".", ",") + " $";
+  const sauv = d.sauvegarde;
+  const sauvVieille = !sauv || Date.now() - new Date(sauv.quand).getTime() > 36 * 3600e3;
+  const ko = (o) => (o > 1e6 ? (o / 1e6).toFixed(1).replace(".", ",") + " Mo" : Math.round((o || 0) / 1024) + " Ko");
+  const sem = d.semaines || [];
+  const maxSem = Math.max(1, ...sem.map((x) => x.posts));
+  const ids = d.identifications || {};
+  const comptes = d.comptes || {};
+  const coll = d.collections || {};
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <div style={{ ...carte, display: "flex", alignItems: "center", gap: 11, borderColor: enSouci.length || surveillanceVieille ? C.rouge : "#4E6B3A" }}>
+        <span style={{ fontSize: 24 }}>{enSouci.length || surveillanceVieille ? "⚠️" : "✅"}</span>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontFamily: sans, fontSize: 14.5, fontWeight: 700, color: C.papier }}>
+            {surveillanceVieille ? "La surveillance ne tourne plus" : enSouci.length ? enSouci.length + " service" + (enSouci.length > 1 ? "s" : "") + " en souci" : "Tout fonctionne"}
+          </div>
+          <div style={{ fontFamily: sans, fontSize: 12, color: C.papierSombre, marginTop: 2 }}>Dernière vérification {ilYa(derniereVerif)} · toutes les 10 min</div>
+        </div>
+      </div>
+
+      <div style={carte}>
+        <div style={titre}>Services</div>
+        {services.map((x) => (
+          <div key={x.service} style={{ display: "flex", gap: 9, padding: "6px 0", borderBottom: `1px solid ${C.bordure}` }}>
+            {pastille(x.ok)}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: sans, fontSize: 13, fontWeight: 600, color: C.papier }}>{NOMS_SERVICES[x.service] || x.service}{!x.ok ? " · en souci " + ilYa(x.depuis).replace("il y a ", "depuis ") : ""}</div>
+              <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre, wordBreak: "break-word" }}>{x.detail}</div>
+            </div>
+          </div>
+        ))}
+        <a href="./etat.html" target="_blank" rel="noopener" style={{ display: "inline-block", marginTop: 8, fontFamily: sans, fontSize: 12, color: C.ambreClair }}>Page d'état publique ↗</a>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+        <div style={carte}>
+          <div style={titre}>Budget IA · {b.mois || "—"}</div>
+          <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: partBudget >= 0.9 ? C.rouge : C.ambreClair }}>{dollars(b.consomme)}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre }}>sur {dollars(b.plafond)} · {b.appels || 0} appels</div>
+          <div style={{ height: 6, borderRadius: 3, background: C.fond, marginTop: 8, overflow: "hidden" }}>
+            <div style={{ width: Math.min(100, Math.max(1, partBudget * 100)) + "%", height: "100%", background: partBudget >= 0.9 ? C.rouge : C.ambre }} />
+          </div>
+        </div>
+        <div style={carte}>
+          <div style={titre}>Identifications</div>
+          <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair }}>{ids.aujourdhui || 0}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre, lineHeight: 1.45 }}>
+            aujourd'hui · {ids.personnes || 0} pers.<br />{ids.sept_jours || 0} sur 7 jours{ids.au_plafond ? <span style={{ color: C.rouge }}> · {ids.au_plafond} au plafond</span> : null}
+          </div>
+        </div>
+        <div style={{ ...carte, borderColor: sauvVieille ? C.rouge : C.bordure }}>
+          <div style={titre}>Sauvegarde</div>
+          <div style={{ fontFamily: serif, fontSize: 17, fontWeight: 700, color: sauvVieille ? C.rouge : C.ambreClair }}>{sauv ? ilYa(sauv.quand) : "aucune"}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre }}>{sauv ? ko(sauv.octets) + " · " + d.nb_sauvegardes + " gardée" + (d.nb_sauvegardes > 1 ? "s" : "") : "la première arrive cette nuit"}<br />+ copie sur spotyserbe</div>
+        </div>
+        <div style={carte}>
+          <div style={titre}>Comptes</div>
+          <div style={{ fontFamily: serif, fontSize: 22, fontWeight: 700, color: C.ambreClair }}>{comptes.total || 0}</div>
+          <div style={{ fontFamily: sans, fontSize: 11.5, color: C.papierSombre, lineHeight: 1.45 }}>{comptes.proteges || 0} protégés par e-mail<br />{comptes.actifs_7j || 0} actifs · {comptes.nouveaux_7j || 0} nouveaux (7 j)</div>
+        </div>
+      </div>
+
+      <div style={carte}>
+        <div style={titre}>Trouvailles partagées par semaine</div>
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 4, height: 92 }}>
+          {sem.map((x) => (
+            <div key={x.semaine} title={new Date(x.semaine).toLocaleDateString("fr-FR") + " : " + x.posts + " trouvailles, " + x.auteurs + " auteurs"} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%" }}>
+              <div style={{ fontFamily: sans, fontSize: 9.5, color: C.papierSombre, marginBottom: 2 }}>{x.posts || ""}</div>
+              <div style={{ width: "100%", height: Math.max(2, (x.posts / maxSem) * 70), borderRadius: "3px 3px 0 0", background: x.posts ? C.ambre : C.bordure }} />
+            </div>
+          ))}
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", fontFamily: sans, fontSize: 10.5, color: C.papierSombre, marginTop: 4 }}>
+          <span>{sem.length ? new Date(sem[0].semaine).toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) : ""}</span>
+          <span>cette semaine</span>
+        </div>
+      </div>
+
+      <div style={carte}>
+        <div style={titre}>Données en ligne</div>
+        {ligne("Collections sauvegardées", (coll.personnes || 0) + " personne" + ((coll.personnes || 0) > 1 ? "s" : ""))}
+        {ligne("Observations · photos", (coll.observations || 0) + " · " + (coll.photos || 0))}
+        {ligne("Téléphones abonnés aux notifications", d.notifications || 0)}
+      </div>
+
+      <div style={carte}>
+        <div style={titre}>Incidents récents</div>
+        {(d.incidents || []).length === 0
+          ? <div style={{ fontFamily: sans, fontSize: 12.5, color: C.papierSombre }}>Aucun incident enregistré.</div>
+          : d.incidents.map((i, k) => (
+            <div key={k} style={{ display: "flex", gap: 9, padding: "6px 0", borderBottom: `1px solid ${C.bordure}`, fontFamily: sans, fontSize: 12 }}>
+              <span>{i.panne ? "🚨" : "✅"}</span>
+              <span style={{ flex: 1, color: C.papier }}>{i.texte}</span>
+              <span style={{ color: C.papierSombre, flexShrink: 0 }}>{new Date(i.cree).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+            </div>
+          ))}
+      </div>
+
+      <Bouton onClick={charger} style={{ width: "100%" }}>↻ Rafraîchir</Bouton>
+    </div>
+  );
+}
+
 function Administration({ onFermer }) {
-  const [onglet, setOnglet] = useState("stats"); // stats | mur | idees | membres | avis | maintenance
+  const [onglet, setOnglet] = useState("sante"); // sante | stats | mur | idees | membres | avis | commentaires | journal | maintenance
   const [posts, setPosts] = useState([]);
   const [idees, setIdees] = useState([]);
   const [avis, setAvis] = useState([]);
@@ -6754,13 +6909,14 @@ function Administration({ onFermer }) {
       </div>
 
       <div style={{ display: "flex", gap: 7, overflowX: "auto", paddingBottom: 4, marginBottom: 14 }}>
+        {ongletBtn("sante", "🩺 Santé")}
         {ongletBtn("stats", "📊 Stats")}
         {ongletBtn("mur", "🌐 Mur " + posts.length)}
         {ongletBtn("idees", "💡 Idées " + idees.length)}
         {ongletBtn("membres", "👥 Membres " + membresTri.length)}
         {ongletBtn("avis", "😊 Avis " + avis.length)}
         {ongletBtn("commentaires", "💬 Comm. " + coms.length)}
-        {ongletBtn("journal", "🩺 Journal")}
+        {ongletBtn("journal", "🐞 Journal")}
         {ongletBtn("maintenance", "🧹 Maintenance")}
       </div>
 
@@ -6770,8 +6926,9 @@ function Administration({ onFermer }) {
         </div>
       )}
 
-      {etat === "chargement" && <Chargement />}
-      {etat === "echec" && <Erreur>Impossible de charger les données. Vérifie ta connexion.</Erreur>}
+      {onglet === "sante" && <AdminSante />}
+      {onglet !== "sante" && etat === "chargement" && <Chargement />}
+      {onglet !== "sante" && etat === "echec" && <Erreur>Impossible de charger les données. Vérifie ta connexion.</Erreur>}
 
       {etat === "ok" && onglet === "stats" && (
         <div>
