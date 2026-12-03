@@ -809,7 +809,7 @@ const bdRetour = (() => {
 
 // ============ BioDex v1.71 (PWA) ============
 
-const VERSION = "v2.29";
+const VERSION = "v2.30";
 // v2.23 — Nouvelle adresse de BioDex. L'ancienne (lucanus.netlify.app) reste en service
 // tant que tout le monde n'a pas déménagé.
 const ADRESSE_BIODEX = "https://biodex.larenardiere87.com";
@@ -2436,7 +2436,7 @@ function MiniSaison({ parMois }) {
 async function chargerMur(limite = 50) {
   const sb = clientSupabase();
   if (!sb) throw new Error("Mur non configuré");
-  const { data, error } = await avecDelai(sb.from("posts").select("id, auteur, espece, espece_sci, confiance, lieu, lat, lon, precision, photo_url, note, created_at, date_obs, owner_id, statut_validation").order("created_at", { ascending: false }).limit(limite), 15000, "chargerMur");
+  const { data, error } = await avecDelai(sb.from("posts").select("id, auteur, espece, espece_sci, confiance, lieu, lat, lon, precision, photo_url, note, created_at, date_obs, owner_id, statut_validation, nom_avant, nom_sci_avant, renomme_par").order("created_at", { ascending: false }).limit(limite), 15000, "chargerMur");
   if (error) throw erreurSupabase("chargerMur", error, "Lecture du mur impossible");
   return data || [];
 }
@@ -2823,6 +2823,9 @@ async function devaliderMission(saisonCle, missionId, auteur) {
 }
 
 const NOUVEAUTES = [
+  { v: "2.30", date: "2026-12", items: [
+    "✏️ Le relecteur Goupil (BioCLIP 2.5) a corrigé le nom de certaines anciennes trouvailles, quand il était sûr de lui. Le nom d'origine reste indiqué sur la fiche.",
+  ] },
   { v: "2.29", date: "2026-12", items: [
     "🦊 Administration : un onglet Goupil qui explique le relecteur et réunit ses avis, ses désaccords, ses messages aux auteurs et sa fiabilité mesurée sur tes validations.",
   ] },
@@ -7409,6 +7412,7 @@ const RAISONS_VALIDATION = {
   pas_espece: "🔼 Pas jusqu'à l'espèce",
   confiance_faible: "📉 Confiance faible",
   goupil_desaccord: "🦊 Goupil pense autrement",
+  goupil_renomme: "✏️ Renommée par Goupil",
 };
 // v2.28 — Second avis du relecteur Goupil (son propre passage BioCLIP, jamais une décision).
 const VERDICTS_GOUPIL = {
@@ -7520,6 +7524,25 @@ function CarteValidation({ p, mode, onTraitee, dire }) {
             <div style={{ fontFamily: sans, fontSize: 11, color: statut.couleur }}>{statut.ico} {statut.libelle}</div>
           </div>
         </div>
+        {p.renomme_par === "goupil" && (
+          <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 9, background: "#2B2218", border: "1px solid #6B4F30", fontFamily: sans, fontSize: 12, lineHeight: 1.45, color: "#E8C79A" }}>
+            <b>✏️ Renommée par Goupil</b>{p.renomme_le ? " " + ilYa(p.renomme_le) : ""}. Nom d'origine : <b>{p.nom_avant || "—"}</b>{p.nom_sci_avant ? <> <i>{p.nom_sci_avant}</i></> : null}
+            <div style={{ marginTop: 7 }}>
+              <button disabled={enCours} onClick={async () => {
+                setEnCours(true);
+                try {
+                  const r = await rpcAdmin("admin_annuler_goupil", { p_id: p.id });
+                  if (!r || !r.ok) throw new Error((r && r.raison) || "refusé");
+                  invaliderCacheValidation(); delete _cacheAdmin["rpc:admin_goupil"];
+                  dire("✓ ↩️ Nom d'origine remis : " + (p.nom_avant || p.nom_sci_avant || "trouvaille"));
+                  onTraitee(p.id);
+                } catch (e) { dire("❌ " + ((e && e.message) || "Échec")); setEnCours(false); }
+              }} style={{ fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "6px 10px", borderRadius: 9, cursor: "pointer", border: "1px solid #8A6E4E", background: "transparent", color: "#E8C79A", opacity: enCours ? 0.5 : 1 }}>
+                ↩️ Remettre le nom d'origine
+              </button>
+            </div>
+          </div>
+        )}
         {(p.raisons || []).length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
             {p.raisons.map((r) => (
@@ -7652,6 +7675,21 @@ function AdminGoupil({ allerValider }) {
         )}
       </div>
 
+      {/* v2.30 — Goupil shérif : ses corrections. */}
+      {(d.renommees || {}).total > 0 && (
+        <button onClick={() => allerValider("prioritaires")} style={{ ...CARTE_ADMIN, textAlign: "left", cursor: "pointer", borderColor: "#6B4F30", color: "inherit" }}>
+          <div style={TITRE_ADMIN}>✏️ Shérif : noms corrigés par Goupil</div>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+            <span style={{ fontFamily: serif, fontSize: 26, fontWeight: 700, color: C.ambreClair }}>{d.renommees.total}</span>
+            <span style={petit}>trouvailles renommées{d.renommees.dernier ? " · " + ilYa(d.renommees.dernier) : ""} · dont {d.renommees.a_revoir} pas encore vues par toi ›</span>
+          </div>
+          <div style={{ ...petit, marginTop: 5 }}>
+            Trouvailles d'avant BioCLIP, quand Goupil est sûr à 95 % : désaccords de famille ou de groupe, et noms précisés jusqu'à l'espèce.
+            L'ancien nom reste affiché sur la fiche ; « Remettre le nom d'origine » ou ta propre correction passent toujours avant Goupil.
+          </div>
+        </button>
+      )}
+
       {/* 3. À traiter */}
       {total > 0 && (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
@@ -7701,7 +7739,7 @@ function AdminGoupil({ allerValider }) {
                     ? <img src={x.photo_url} alt="" loading="lazy" decoding="async" style={{ width: 46, height: 46, flexShrink: 0, objectFit: "cover", borderRadius: 8, background: "#000" }} />
                     : <div style={{ width: 46, height: 46, flexShrink: 0, borderRadius: 8, background: C.fond }} />}
                   <div style={{ minWidth: 0, flex: 1, fontFamily: sans, fontSize: 12, lineHeight: 1.4 }}>
-                    <div style={{ color: C.papier, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nomPost(x, "Sans nom")}</div>
+                    <div style={{ color: C.papier, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nomPost(x, "Sans nom")}{x.renomme_par === "goupil" && x.nom_avant ? <span style={{ color: C.papierSombre }}> · avant : {x.nom_avant}</span> : null}</div>
                     <div style={{ color: "#D98A4E", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       → <i>{x.propose_sci}</i>{x.propose_fr ? " · " + x.propose_fr : ""}{x.probabilite != null ? " · " + Math.round(x.probabilite * 100) + " %" : ""}
                     </div>
@@ -14527,6 +14565,13 @@ function DetailPost({ post, reactions, onReagir, onFermer, monPrenom, onOuvrirPr
             {(() => { const c = litCacheRarete(cleEspeceMur(p)); return c && typeof c.count === "number" ? <BadgeRarete count={c.count} style={{ fontSize: 12.5, padding: "2px 8px" }} /> : null; })()}
           </div>
           {p.espece_sci && <div style={{ fontFamily: serif, fontStyle: "italic", fontSize: 16, color: C.ambre, marginTop: 2 }}>{p.espece_sci}</div>}
+          {/* v2.30 — Nom corrigé par le relecteur Goupil (l'ancien reste affiché). */}
+          {p.renomme_par === "goupil" && (
+            <div style={{ marginTop: 6, fontFamily: sans, fontSize: 12, lineHeight: 1.45, padding: "5px 10px", borderRadius: 10, color: "#E8C79A", background: "#2B2218", border: "1px solid #6B4F30" }}>
+              <b>✏️ Nom corrigé par le relecteur Goupil</b> (BioCLIP 2.5)
+              {(p.nom_avant || p.nom_sci_avant) && <div style={{ color: "#BFA88A" }}>Nom publié à l'origine : {p.nom_avant || ""}{p.nom_sci_avant && p.nom_sci_avant !== p.nom_avant ? <> <i>{p.nom_sci_avant}</i></> : null}</div>}
+            </div>
+          )}
           {/* v2.27 — Identification vérifiée par un relecteur. */}
           {(p.statut_validation === "valide" || p.statut_validation === "corrige" || p.statut_validation === "douteux") && (
             <div style={{ display: "inline-block", marginTop: 6, fontFamily: sans, fontSize: 12, fontWeight: 700, padding: "3px 9px", borderRadius: 10,
